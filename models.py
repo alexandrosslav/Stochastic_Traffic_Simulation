@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 @dataclass
@@ -6,6 +8,7 @@ class Highway:
     upstream_length: float = 500.0
     downstream_length: float = 500.0
     divergence_length: float = 400.0
+    lane_width: float = 3.5
     speed_limit: float = 100 / 3.6
 
     @property
@@ -41,6 +44,15 @@ class Highway:
         progress = progress * progress * (3 - 2 * progress)
         return lane - 2 * progress
 
+    def ramp_lane_center(self, x):
+        ramp_length = self.entrance - self.start
+        if ramp_length <= 0:
+            return 0.0
+
+        progress = min(1.0, max(0.0, (x - self.start) / ramp_length))
+        progress = progress * progress * (3 - 2 * progress)
+        return -2 * (1 - progress)
+
 
 @dataclass
 class Vehicle:
@@ -53,6 +65,7 @@ class Vehicle:
 
     # Physical characteristics
     length: float = 4.5
+    width: float = 1.8
 
     # Driver characteristics
     desired_speed: float = 100 / 3.6
@@ -94,8 +107,9 @@ class DrivingParameters:
 
 @dataclass
 class TrafficParameters:
-    highway_arrival_rate: float = 1800 / 3600
-    ramp_arrival_rate: float = 400 / 3600
+    # Weekday mean intensity for 08:00-08:59, converted from vehicles/hour.
+    highway_arrival_rate: float = 6363.1 / 3600
+    ramp_arrival_rate: float = 1043.9 / 3600
     exit_probability: float = 0.2
     highway_entry_speed: float = 90 / 3.6
     ramp_entry_speed: float = 70 / 3.6

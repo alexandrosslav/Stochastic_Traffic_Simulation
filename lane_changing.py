@@ -1,7 +1,106 @@
 import numpy as np
-from dataclasses import replace
+from bisect import bisect_left, bisect_right
 
-from idm import desired_gap
+
+def occupies_lane(vehicle, lane):
+    return vehicle.lane == lane or vehicle.target_lane == lane
+
+
+class LaneIndex:
+    """Sorted lane occupancy for fast front/rear vehicle lookups during a step."""
+
+    def __init__(self, active_vehicles):
+        vehicles_by_lane = {}
+        self._order_by_id = {}
+        for order, vehicle in enumerate(active_vehicles):
+            self._order_by_id[vehicle.id] = order
+            vehicles_by_lane.setdefault(vehicle.lane, []).append(vehicle)
+            if vehicle.target_lane is not None and vehicle.target_lane != vehicle.lane:
+                vehicles_by_lane.setdefault(vehicle.target_lane, []).append(vehicle)
+
+        self._vehicles_by_lane = {}
+        self._positions_by_lane = {}
+        self._sort_keys_by_lane = {}
+        for lane, vehicles in vehicles_by_lane.items():
+            vehicles.sort(key=lambda vehicle: (vehicle.x, self._order_by_id[vehicle.id]))
+            self._vehicles_by_lane[lane] = vehicles
+            self._positions_by_lane[lane] = [vehicle.x for vehicle in vehicles]
+            self._sort_keys_by_lane[lane] = [
+                (vehicle.x, self._order_by_id[vehicle.id])
+                for vehicle in vehicles
+            ]
+
+    def vehicles_in_lane(self, lane):
+        return self._vehicles_by_lane.get(lane, ())
+
+    def add_occupancy(self, vehicle, lane):
+        vehicles = self._vehicles_by_lane.setdefault(lane, [])
+        positions = self._positions_by_lane.setdefault(lane, [])
+        sort_keys = self._sort_keys_by_lane.setdefault(lane, [])
+        sort_key = (vehicle.x, self._order_by_id[vehicle.id])
+        index = bisect_left(sort_keys, sort_key)
+        if index < len(sort_keys) and sort_keys[index] == sort_key:
+            return
+        vehicles.insert(index, vehicle)
+        positions.insert(index, vehicle.x)
+        sort_keys.insert(index, sort_key)
+
+    def neighbors(self, vehicle, target_lane):
+        lane_vehicles = self._vehicles_by_lane.get(target_lane, ())
+        positions = self._positions_by_lane.get(target_lane, ())
+        split = bisect_left(positions, vehicle.x)
+
+        leader = None
+        for index in range(split, len(lane_vehicles)):
+            candidate = lane_vehicles[index]
+            if candidate.id != vehicle.id:
+                leader = candidate
+                break
+
+        follower = None
+        if split:
+            follower_x = positions[split - 1]
+            group_start = bisect_left(positions, follower_x, 0, split)
+            for index in range(group_start, split):
+                candidate = lane_vehicles[index]
+                if candidate.id != vehicle.id:
+                    follower = candidate
+                    break
+
+        return leader, follower
+
+    def leaders(self, vehicle):
+        leaders = []
+        lanes = [vehicle.lane]
+        if vehicle.target_lane is not None and vehicle.target_lane != vehicle.lane:
+            lanes.append(vehicle.target_lane)
+        for lane in lanes:
+            leader, _ = self.neighbors(vehicle, lane)
+            if leader is not None:
+                leaders.append(leader)
+        return leaders
+
+    def find_leader(self, vehicle, acceleration):
+        best_leader = None
+        best_acceleration = float("inf")
+        for lane_index, lane in enumerate((vehicle.lane, vehicle.target_lane)):
+            if lane is None or (lane_index and lane == vehicle.lane):
+                continue
+            vehicles = self._vehicles_by_lane.get(lane, ())
+            positions = self._positions_by_lane.get(lane, ())
+            split = bisect_right(positions, vehicle.x)
+            leader = None
+            for index in range(split, len(vehicles)):
+                if vehicles[index].id != vehicle.id:
+                    leader = vehicles[index]
+                    break
+            if leader is None:
+                continue
+            candidate_acceleration = acceleration(vehicle, leader)
+            if candidate_acceleration < best_acceleration:
+                best_leader = leader
+                best_acceleration = candidate_acceleration
+        return best_leader
 
 
 
@@ -9,7 +108,7 @@ def lane_neighbors(vehicle, target_lane, active_vehicles):
     """Find the closest leader and follower in the target lane."""
     leader = follower = None
     for other in active_vehicles:
-        if other.id == vehicle.id or target_lane not in occupied_lanes(other):
+        if other.id == vehicle.id or not occupies_lane(other, target_lane):
             continue
         if other.x >= vehicle.x:
             if leader is None or other.x < leader.x:
@@ -21,13 +120,26 @@ def lane_neighbors(vehicle, target_lane, active_vehicles):
 
 def required_merge_gap(follower, leader, p):
     """Minimum gap implied by the allowed IDM braking threshold; use the original desired gap when relaxed acceptance is disabled."""
-    s = desired_gap(follower, leader)
+    return _required_gap(follower, follower.v, leader.v, p)
+
+
+def _required_gap(follower, follower_speed, leader_speed, p):
+    delta_v = follower_speed - leader_speed
+    desired = follower.min_gap + max(
+        0,
+        follower_speed * follower.time_headway
+        + follower_speed * delta_v
+        / (2 * np.sqrt(follower.max_acceleration * follower.comfortable_deceleration))
+    )
     if not p.relaxed_gap_acceptance:
-        return s
-    denominator = 1 - (follower.v / follower.desired_speed) ** 4 + p.safe_deceleration / follower.max_acceleration
+        return desired
+    denominator = (
+        1 - (follower_speed / follower.desired_speed) ** 4
+        + p.safe_deceleration / follower.max_acceleration
+    )
     if denominator <= 0:
         return float('inf')
-    return max(follower.min_gap, s / np.sqrt(denominator))
+    return max(follower.min_gap, desired / np.sqrt(denominator))
 
 
 def merge_margin(vehicle, leader, follower, p):
@@ -38,6 +150,40 @@ def merge_margin(vehicle, leader, follower, p):
             continue
         gap = front.x - rear.x - front.length
         margin = min(margin, gap - required_merge_gap(rear, front, p))
+    return margin
+
+
+def _projected_neighbors(projected_lane, projected_positions, vehicle_id, x):
+    split = bisect_left(projected_positions, x)
+
+    leader = leader_x = None
+    for index in range(split, len(projected_lane)):
+        candidate_x, candidate = projected_lane[index]
+        if candidate.id != vehicle_id:
+            leader_x, leader = candidate_x, candidate
+            break
+
+    follower = follower_x = None
+    if split:
+        follower_x = projected_positions[split - 1]
+        group_start = bisect_left(projected_positions, follower_x, 0, split)
+        for index in range(group_start, split):
+            candidate_x, candidate = projected_lane[index]
+            if candidate.id != vehicle_id:
+                follower_x, follower = candidate_x, candidate
+                break
+
+    return leader, leader_x, follower, follower_x
+
+
+def _projected_merge_margin(vehicle, probe_x, probe_v, leader, leader_x, follower, follower_x, p):
+    margin = float('inf')
+    if leader is not None:
+        gap = leader_x - probe_x - leader.length
+        margin = min(margin, gap - _required_gap(vehicle, probe_v, leader.v, p))
+    if follower is not None:
+        gap = probe_x - follower_x - vehicle.length
+        margin = min(margin, gap - _required_gap(follower, follower.v, probe_v, p))
     return margin
 
 
@@ -61,7 +207,7 @@ def desired_lane(vehicle, highway):
     return vehicle.lane
 
 
-def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
+def can_change_lane(vehicle, target_lane, active_vehicles, highway, p, lane_index=None):
     """Check adjacent-lane availability and the immediate neighbours in that lane."""
     if vehicle.target_lane is not None:
         return False
@@ -73,7 +219,10 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
     distance = (vehicle.v + vehicle.max_acceleration * T) * T
     if vehicle.x + distance >= highway.exit:
         return False
-    leader, follower = lane_neighbors(vehicle, target_lane, active_vehicles)
+    if lane_index is None:
+        leader, follower = lane_neighbors(vehicle, target_lane, active_vehicles)
+    else:
+        leader, follower = lane_index.neighbors(vehicle, target_lane)
     return merge_margin(vehicle, leader, follower, p) >= 0
 
 
@@ -82,13 +231,16 @@ def seeking_merge(vehicle, highway, p):
     return vehicle.route == 'entering' and vehicle.lane == 0 and vehicle.target_lane is None and (highway.exit - vehicle.x > p.merge_abandon_distance)
 
 
-def merge_requests(active_vehicles, highway, p):
+def merge_requests(active_vehicles, highway, p, lane_index=None):
     """Assign each active ramp driver a nearby target-lane follower that could help create space."""
     requests = {}
     for ramp in active_vehicles:
         if not seeking_merge(ramp, highway, p):
             continue
-        _, follower = lane_neighbors(ramp, 1, active_vehicles)
+        if lane_index is None:
+            _, follower = lane_neighbors(ramp, 1, active_vehicles)
+        else:
+            _, follower = lane_index.neighbors(ramp, 1)
         if follower is not None and ramp.x - follower.x <= p.cooperation_distance:
             previous = requests.get(follower.id)
             if previous is None or ramp.x < previous.x:
@@ -98,31 +250,37 @@ def merge_requests(active_vehicles, highway, p):
 
 def change_lanes(active_vehicles, highway, p, t):
     """First process route-required changes; then courtesy changes and returns to lane 1."""
+    lane_index = LaneIndex(active_vehicles)
     ordered = sorted(active_vehicles, key=lambda v: v.x, reverse=True)
     for vehicle in ordered:
         if vehicle.target_lane is not None:
             continue
         target = desired_lane(vehicle, highway)
-        if target != vehicle.lane and can_change_lane(vehicle, target, active_vehicles, highway, p):
+        if target != vehicle.lane and can_change_lane(
+            vehicle, target, active_vehicles, highway, p, lane_index
+        ):
             start_lane_change(vehicle, target, t)
+            lane_index.add_occupancy(vehicle, target)
     if not p.cooperative_lane_changes:
         return
-    requests = merge_requests(active_vehicles, highway, p)
+    requests = merge_requests(active_vehicles, highway, p, lane_index)
     for vehicle in ordered:
         if vehicle.target_lane is not None or vehicle.route != 'through' or t - vehicle.last_lane_change_time < p.lane_change_cooldown:
             continue
         if vehicle.lane == 1 and vehicle.id in requests:
-            if can_change_lane(vehicle, 2, active_vehicles, highway, p):
+            if can_change_lane(vehicle, 2, active_vehicles, highway, p, lane_index):
                 start_lane_change(vehicle, 2, t)
+                lane_index.add_occupancy(vehicle, 2)
                 vehicle.yielded_lane = True
         elif vehicle.lane == 2 and vehicle.yielded_lane:
             nearby = any((seeking_merge(ramp, highway, p) and abs(ramp.x - vehicle.x) <= p.cooperation_distance for ramp in active_vehicles))
-            if not nearby and can_change_lane(vehicle, 1, active_vehicles, highway, p):
+            if not nearby and can_change_lane(vehicle, 1, active_vehicles, highway, p, lane_index):
                 start_lane_change(vehicle, 1, t)
+                lane_index.add_occupancy(vehicle, 1)
                 vehicle.yielded_lane = False
 
 
-def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a):
+def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a, lane_index=None):
     """Evaluate candidate accelerations with a short constant-velocity prediction of the target lane. Never override normal IDM braking."""
     if not p.active_gap_seeking or not seeking_merge(vehicle, highway, p):
         return normal_a
@@ -133,16 +291,36 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a):
     if normal_a < lower:
         return normal_a
     upper = min(normal_a, vehicle.max_acceleration)
-    projected = [replace(other, x=other.x + other.v * H) for other in active_vehicles if 1 in occupied_lanes(other)]
+    if lane_index is None:
+        projected_vehicles = [
+            other for other in active_vehicles
+            if other.id != vehicle.id and occupies_lane(other, 1)
+        ]
+    else:
+        projected_vehicles = [
+            other for other in lane_index.vehicles_in_lane(1)
+            if other.id != vehicle.id
+        ]
+    projected_lane = [
+        (other.x + other.v * H, other)
+        for other in projected_vehicles
+    ]
+    projected_lane.sort(key=lambda item: item[0])
+    projected_positions = [position for position, _ in projected_lane]
     candidates = np.linspace(lower, upper, 5)
     if lower <= 0 <= upper:
         candidates = np.append(candidates, 0.0)
     best_a = normal_a
     best_score = -float('inf')
     for a in candidates:
-        probe = replace(vehicle, x=vehicle.x + vehicle.v * H + 0.5 * a * H ** 2, v=max(0.0, vehicle.v + a * H))
-        leader, follower = lane_neighbors(probe, 1, projected)
-        margin = merge_margin(probe, leader, follower, p)
+        probe_x = vehicle.x + vehicle.v * H + 0.5 * a * H ** 2
+        probe_v = max(0.0, vehicle.v + a * H)
+        leader, leader_x, follower, follower_x = _projected_neighbors(
+            projected_lane, projected_positions, vehicle.id, probe_x
+        )
+        margin = _projected_merge_margin(
+            vehicle, probe_x, probe_v, leader, leader_x, follower, follower_x, p
+        )
         score = min(margin, 0.0) - abs(a - normal_a)
         if score > best_score:
             best_score = score

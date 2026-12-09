@@ -1,7 +1,10 @@
 import numpy as np
 
 
-def find_leader(vehicle, active_vehicles):
+def find_leader(vehicle, active_vehicles, lane_index=None):
+    if lane_index is not None:
+        return lane_index.find_leader(vehicle, idm_acceleration)
+
     from lane_changing import occupied_lanes
 
     leaders = {lane: None for lane in occupied_lanes(vehicle)}

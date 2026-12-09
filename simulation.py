@@ -14,11 +14,10 @@ from traffic import (
 from idm import find_leader, idm_acceleration
 
 from lane_changing import (
+    LaneIndex,
     change_lanes,
     merge_requests,
     merging_acceleration,
-    occupied_lanes,
-    lane_neighbors,
     update_lane_changes,
     lateral_position
 )
@@ -28,11 +27,14 @@ from lane_changing import (
 def move_vehicles(active_vehicles, dt, highway, p):
     """Compute accelerations from the old state and move front-to-back, with the original numerical overlap safeguard. No virtual obstacle at the exit."""
     updates = []
-    requests = merge_requests(active_vehicles, highway, p) if p.cooperative_braking else {}
+    lane_index = LaneIndex(active_vehicles)
+    requests = merge_requests(active_vehicles, highway, p, lane_index) if p.cooperative_braking else {}
     for vehicle in sorted(active_vehicles, key=lambda v: v.x, reverse=True):
-        leader = find_leader(vehicle, active_vehicles)
+        leader = find_leader(vehicle, active_vehicles, lane_index)
         acceleration = idm_acceleration(vehicle, leader)
-        acceleration = merging_acceleration(vehicle, active_vehicles, highway, p, acceleration)
+        acceleration = merging_acceleration(
+            vehicle, active_vehicles, highway, p, acceleration, lane_index
+        )
         if vehicle.lane == 1 and vehicle.route == 'through' and (vehicle.id in requests):
             ramp = requests[vehicle.id]
             target = max(p.merge_min_speed, ramp.v - 2.0)
@@ -40,10 +42,7 @@ def move_vehicles(active_vehicles, dt, highway, p):
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
                 acceleration = min(acceleration, yielding)
         new_v = max(0.0, vehicle.v + acceleration * dt)
-        leaders = [
-            lane_neighbors(vehicle, lane, active_vehicles)[0]
-            for lane in occupied_lanes(vehicle)
-        ]
+        leaders = lane_index.leaders(vehicle)
         updates.append((vehicle, leaders, new_v))
     for vehicle, leaders, new_v in updates:
         new_x = vehicle.x + new_v * dt
@@ -54,10 +53,12 @@ def move_vehicles(active_vehicles, dt, highway, p):
         new_x = max(vehicle.x, min(new_x, max_x))
         vehicle.v = (new_x - vehicle.x) / dt
         vehicle.x = new_x
+    return sum(vehicle.v for vehicle, _, _ in updates), len(updates)
 
 
 def simulate(highway, traffic, duration=600.0,
-             dt=0.1, seed=42, p=None):
+             dt=0.1, seed=42, p=None, record_frames=True,
+             progress_callback=None):
 
     if p is None:
         p = DrivingParameters()
@@ -94,14 +95,18 @@ def simulate(highway, traffic, duration=600.0,
     times = [0.0]
     active_counts = [0]
     queue_lengths = [0]
+    speed_vehicle_seconds = 0.0
+    observed_vehicle_seconds = 0.0
 
     # Store animation frames
-    frames = [(0.0, [], 0)]
+    frames = [(0.0, [], 0)] if record_frames else []
 
     t = 0.0
 
     # Main simulation loop
-    for step in range(1, int(np.ceil(duration / dt)) + 1):
+    total_steps = int(np.ceil(duration / dt))
+    progress_interval = max(1, total_steps // 50)
+    for step in range(1, total_steps + 1):
 
         next_t = min(step * dt, duration)
 
@@ -109,9 +114,12 @@ def simulate(highway, traffic, duration=600.0,
         change_lanes(active_vehicles, highway, p, t)
 
         # Update positions and velocities
-        move_vehicles(
+        step_speed_sum, step_vehicle_count = move_vehicles(
             active_vehicles, next_t - t, highway, p
         )
+        step_duration = next_t - t
+        speed_vehicle_seconds += step_speed_sum * step_duration
+        observed_vehicle_seconds += step_vehicle_count * step_duration
 
         update_lane_changes(active_vehicles, p, next_t)
 
@@ -142,15 +150,38 @@ def simulate(highway, traffic, duration=600.0,
         )
 
         # Record animation snapshots
-        if step % 5 == 0:
+        if record_frames and step % 5 == 0:
+            frame_vehicles = [
+                (
+                    v.x,
+                    lateral_position(v, p, t, highway),
+                    v.route,
+                    v.length,
+                    v.width
+                )
+                for v in active_vehicles
+            ]
+            ramp_queue_x = highway.entrance
+            for vehicle in waiting_queues[0]:
+                ramp_queue_x -= vehicle.length + vehicle.min_gap
+                frame_vehicles.append((
+                    ramp_queue_x,
+                    highway.ramp_lane_center(ramp_queue_x),
+                    vehicle.route,
+                    vehicle.length,
+                    vehicle.width,
+                    True
+                ))
             frames.append((
                 t,
-                [
-                    (v.x, lateral_position(v, p, t, highway), v.route, v.length)
-                    for v in active_vehicles
-                ],
+                frame_vehicles,
                 queue_lengths[-1]
             ))
+
+        if progress_callback is not None and (
+            step % progress_interval == 0 or step == total_steps
+        ):
+            progress_callback(step, total_steps)
 
     return {
         "vehicles": vehicles,
@@ -161,6 +192,11 @@ def simulate(highway, traffic, duration=600.0,
         "times": times,
         "active_counts": active_counts,
         "queue_lengths": queue_lengths,
+        "average_speed_mps": (
+            speed_vehicle_seconds / observed_vehicle_seconds
+            if observed_vehicle_seconds
+            else None
+        ),
         "frames": frames
     }
 

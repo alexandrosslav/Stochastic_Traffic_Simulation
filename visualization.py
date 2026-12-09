@@ -25,10 +25,10 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
         color="lightgray"
     )
 
-    ramp_progress = np.linspace(0, 1, 100)
-    ramp_x = highway.start + (highway.entrance - highway.start) * ramp_progress
-    ramp_curve = ramp_progress ** 2 * (3 - 2 * ramp_progress)
-    ramp_center = -2 * (1 - ramp_curve)
+    ramp_x = np.linspace(highway.start, highway.entrance, 100)
+    ramp_center = np.array([
+        highway.ramp_lane_center(x) for x in ramp_x
+    ])
     ramp_outer = ramp_center - 0.5
     ramp_inner = ramp_center + 0.5
     ax.fill_between(ramp_x, ramp_outer, ramp_inner, color="lightgray")
@@ -94,7 +94,6 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
 
     ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
 
-    car_width = 0.55
     car_patches = []
 
     title = ax.set_title("")
@@ -109,14 +108,23 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
         car_patches.clear()
 
         # Draw vehicles at their actual longitudinal size
-        for x, lane, route, length in vehicles:
+        active_count = 0
+        for vehicle_data in vehicles:
+            x, lane, route, length, *dimensions = vehicle_data
+            width = dimensions[0] if dimensions else 1.8
+            waiting_on_ramp = len(dimensions) > 1 and dimensions[1]
+            active_count += not waiting_on_ramp
+            car_width = width / highway.lane_width
 
             car = Rectangle(
                 (x - length, lane - car_width / 2),
                 length,
                 car_width,
                 facecolor=colors[route],
-                edgecolor="none"
+                edgecolor="#202124",
+                linewidth=0.35,
+                linestyle="--" if waiting_on_ramp else "-",
+                zorder=4
             )
 
             ax.add_patch(car)
@@ -124,7 +132,7 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
 
         title.set_text(
             f"Time: {t:.1f} s | "
-            f"Active: {len(vehicles)} | "
+            f"Active: {active_count} | "
             f"Waiting: {waiting}"
         )
 

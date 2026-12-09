@@ -1,6 +1,6 @@
 from models import Vehicle
 from idm import desired_gap
-from lane_changing import occupied_lanes
+from lane_changing import occupies_lane
 
 
 def generate_arrival_times(rate, duration, rng):
@@ -57,7 +57,7 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
 
 def can_enter(vehicle, active_vehicles):
     for other in active_vehicles:
-        if vehicle.lane not in occupied_lanes(other):
+        if not occupies_lane(other, vehicle.lane):
             continue
 
         gap = other.x - vehicle.x - other.length
