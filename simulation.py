@@ -121,6 +121,7 @@ def simulate(highway, traffic, duration=600.0,
     # Store statistics
     times = [0.0]
     active_counts = [0]
+    upstream_counts = [0]
     queue_lengths = [0]
     speed_vehicle_seconds = 0.0
     observed_vehicle_seconds = 0.0
@@ -171,6 +172,10 @@ def simulate(highway, traffic, duration=600.0,
         # Record statistics
         times.append(t)
         active_counts.append(len(active_vehicles))
+        upstream_counts.append(sum(
+            v.x < (highway.entrance if v.route == 'entering' else highway.start)
+            for v in active_vehicles
+        ) if traffic.physical_upstream_queue else 0)
 
         queue_lengths.append(
             sum(len(q) for q in waiting_queues.values())
@@ -218,6 +223,8 @@ def simulate(highway, traffic, duration=600.0,
         "pending_vehicles": pending_vehicles,
         "times": times,
         "active_counts": active_counts,
+        "upstream_counts": upstream_counts,
+        "physical_upstream_queue": traffic.physical_upstream_queue,
         "queue_lengths": queue_lengths,
         "average_speed_mps": (
             speed_vehicle_seconds / observed_vehicle_seconds

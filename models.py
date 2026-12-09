@@ -28,7 +28,7 @@ class Highway:
         return self.exit + self.downstream_length
 
     def available_lanes(self, x):
-        if not self.start <= x < self.end:
+        if x >= self.end:
             return []
 
         if x < self.entrance:
@@ -120,5 +120,6 @@ class TrafficParameters:
 
     fixed_highway_entry: bool = False
     highway_entry_min_gap: float = 40.0
+    physical_upstream_queue: bool = False
 
 

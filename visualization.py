@@ -8,14 +8,23 @@ from matplotlib.patches import Rectangle
 
 def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
 
+    left = highway.start
+    if results.get("physical_upstream_queue", False):
+        left = min(
+            left,
+            min((car[0] - car[3] for time, cars, _ in results["frames"]
+                 if start_time <= time <= end_time
+                 for car in cars), default=left)
+        )
+
     fig, ax = plt.subplots(figsize=(20, 5.5))
 
-    ax.set_xlim(highway.start, highway.end)
+    ax.set_xlim(left, highway.end)
     ax.set_ylim(-3.0, 3.8)
 
     # Three highway lanes approach the merge; the ramp adds a fourth lane.
     ax.fill_between(
-        [highway.start, highway.entrance],
+        [left, highway.entrance],
         0.5, 3.5,
         color="lightgray"
     )
@@ -26,6 +35,8 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
     )
 
     ramp_x = np.linspace(highway.start, highway.entrance, 100)
+    if left < highway.start:
+        ramp_x = np.concatenate(([left], ramp_x))
     ramp_center = np.array([
         highway.ramp_lane_center(x) for x in ramp_x
     ])
@@ -37,13 +48,13 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
 
     ax.hlines(
         [0.5, 3.5],
-        highway.start, highway.entrance,
+        left, highway.entrance,
         color="black"
     )
 
     ax.hlines(
         [1.5, 2.5],
-        highway.start, highway.entrance,
+        left, highway.entrance,
         color="white", linestyle="--"
     )
 

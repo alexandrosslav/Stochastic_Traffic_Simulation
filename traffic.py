@@ -1,7 +1,7 @@
 from math import sqrt
 from models import Vehicle
 from lane_changing import occupies_lane
-from idm import idm_acceleration
+from idm import desired_gap, idm_acceleration
 
 def generate_arrival_times(rate, duration, rng):
     arrivals = []
@@ -130,7 +130,38 @@ def process_arrivals(t, pending_vehicles, waiting_queues):
         waiting_queues[vehicle.lane].append(vehicle)
 
 
+def insert_upstream(vehicle, active_vehicles, traffic):
+    """Insert immediately, moving the insertion point upstream as needed."""
+    vehicle.v = min(vehicle.v, vehicle.desired_speed)
+    leader = min(
+        (other for other in active_vehicles
+         if occupies_lane(other, vehicle.lane)),
+        key=lambda other: other.x,
+        default=None
+    )
+    if leader is not None:
+        denominator = (
+            1.0 - (vehicle.v / vehicle.desired_speed) ** 4
+            + vehicle.comfortable_deceleration / vehicle.max_acceleration
+        )
+        braking_gap = desired_gap(vehicle, leader) / sqrt(denominator)
+        minimum_gap = (
+            vehicle.min_gap if vehicle.route == "entering"
+            else max(vehicle.min_gap, traffic.highway_entry_min_gap)
+        )
+        gap = max(minimum_gap, braking_gap)
+        vehicle.x = min(vehicle.x, leader.x - leader.length - gap)
+
+    active_vehicles.append(vehicle)
+
+
 def admit_vehicles(waiting_queues, active_vehicles, traffic=None):
+    if traffic is not None and traffic.physical_upstream_queue:
+        for queue in waiting_queues.values():
+            while queue:
+                insert_upstream(queue.popleft(), active_vehicles, traffic)
+        return
+
     for queue in waiting_queues.values():
         if not queue:
             continue

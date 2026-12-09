@@ -220,6 +220,9 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p, lane_inde
     if vehicle.x >= highway.exit:
         return False
 
+    if vehicle.lane == 0 and vehicle.x < highway.entrance:
+        return False
+
     if target_lane not in highway.available_lanes(vehicle.x) or abs(target_lane - vehicle.lane) != 1:
         return False
 
@@ -238,7 +241,7 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p, lane_inde
 
 def seeking_merge(vehicle, highway, p):
     """True while a ramp driver is still actively looking for a gap, before the final decision zone."""
-    return vehicle.route == 'entering' and vehicle.lane == 0 and vehicle.target_lane is None and (highway.exit - vehicle.x > p.merge_abandon_distance)
+    return vehicle.route == 'entering' and vehicle.lane == 0 and vehicle.target_lane is None and highway.entrance <= vehicle.x and (highway.exit - vehicle.x > p.merge_abandon_distance)
 
 
 def merge_requests(active_vehicles, highway, p, lane_index=None):
@@ -364,6 +367,9 @@ def update_lane_changes(active_vehicles, p, t):
 
 
 def lateral_position(vehicle, p, t, highway):
+    if vehicle.lane == 0 and vehicle.x < highway.entrance:
+        return highway.ramp_lane_center(vehicle.x)
+
     if vehicle.target_lane is None:
         return highway.lane_center(vehicle.lane, vehicle.x)
 
