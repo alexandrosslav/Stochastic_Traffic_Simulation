@@ -62,15 +62,22 @@ def desired_lane(vehicle, highway):
 
 def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
     """Check adjacent-lane availability and the immediate neighbours in that lane."""
+    if vehicle.target_lane is not None:
+        return False
     if target_lane not in highway.available_lanes(vehicle.x) or abs(target_lane - vehicle.lane) != 1:
         return False
+    if 0 in (vehicle.lane, target_lane):
+        T = p.lane_change_duration
+        distance = (vehicle.v + vehicle.max_acceleration * T) * T
+        if vehicle.x + distance >= highway.exit:
+            return False
     leader, follower = lane_neighbors(vehicle, target_lane, active_vehicles)
     return merge_margin(vehicle, leader, follower, p) >= 0
 
 
 def seeking_merge(vehicle, highway, p):
     """True while a ramp driver is still actively looking for a gap, before the final decision zone."""
-    return vehicle.route == 'entering' and vehicle.lane == 0 and (highway.exit - vehicle.x > p.merge_abandon_distance)
+    return vehicle.route == 'entering' and vehicle.lane == 0 and vehicle.target_lane is None and (highway.exit - vehicle.x > p.merge_abandon_distance)
 
 
 def merge_requests(active_vehicles, highway, p):
@@ -91,30 +98,26 @@ def change_lanes(active_vehicles, highway, p, t):
     """First process route-required changes; then courtesy changes and returns to lane 1."""
     ordered = sorted(active_vehicles, key=lambda v: v.x, reverse=True)
     for vehicle in ordered:
+        if vehicle.target_lane is not None:
+            continue
         target = desired_lane(vehicle, highway)
         if target != vehicle.lane and can_change_lane(vehicle, target, active_vehicles, highway, p):
-            vehicle.lane = target
-            vehicle.lane_changes += 1
-            vehicle.last_lane_change_time = t
+            start_lane_change(vehicle, target, t)
     if not p.cooperative_lane_changes:
         return
     requests = merge_requests(active_vehicles, highway, p)
     for vehicle in ordered:
-        if vehicle.route != 'through' or t - vehicle.last_lane_change_time < p.lane_change_cooldown:
+        if vehicle.target_lane is not None or vehicle.route != 'through' or t - vehicle.last_lane_change_time < p.lane_change_cooldown:
             continue
         if vehicle.lane == 1 and vehicle.id in requests:
             if can_change_lane(vehicle, 2, active_vehicles, highway, p):
-                vehicle.lane = 2
+                start_lane_change(vehicle, 2, t)
                 vehicle.yielded_lane = True
-                vehicle.lane_changes += 1
-                vehicle.last_lane_change_time = t
         elif vehicle.lane == 2 and vehicle.yielded_lane:
             nearby = any((seeking_merge(ramp, highway, p) and abs(ramp.x - vehicle.x) <= p.cooperation_distance for ramp in active_vehicles))
             if not nearby and can_change_lane(vehicle, 1, active_vehicles, highway, p):
-                vehicle.lane = 1
+                start_lane_change(vehicle, 1, t)
                 vehicle.yielded_lane = False
-                vehicle.lane_changes += 1
-                vehicle.last_lane_change_time = t
 
 
 def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a):
@@ -128,7 +131,7 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a):
     if normal_a < lower:
         return normal_a
     upper = min(normal_a, vehicle.max_acceleration)
-    projected = [replace(other, x=other.x + other.v * H) for other in active_vehicles if other.lane == 1]
+    projected = [replace(other, x=other.x + other.v * H) for other in active_vehicles if 1 in occupied_lanes(other)]
     candidates = np.linspace(lower, upper, 5)
     if lower <= 0 <= upper:
         candidates = np.append(candidates, 0.0)
