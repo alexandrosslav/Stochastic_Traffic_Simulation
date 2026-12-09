@@ -17,7 +17,7 @@ def generate_arrival_times(rate, duration, rng):
 
     return arrivals
 
-def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
+def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=None):
     vehicles = []
 
     for t in highway_arrivals:
@@ -49,6 +49,13 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
         )
 
         vehicles.append(vehicle)
+
+    if p is not None and p.heterogeneous_drivers:
+        for vehicle in vehicles:
+            vehicle.desired_speed = rng.uniform(80, 120) / 3.6
+            vehicle.max_acceleration = rng.uniform(0.8, 2.2)
+            vehicle.comfortable_deceleration = rng.uniform(1.5, 3.0)
+            vehicle.time_headway = rng.uniform(0.8, 2.2)
 
     vehicles.sort(key=lambda vehicle: vehicle.arrival_time)
 

@@ -74,7 +74,7 @@ def simulate(highway, traffic, duration=600.0,
     )
 
     vehicles = generate_vehicles(
-        highway, traffic, highway_arrivals, ramp_arrivals, rng
+        highway, traffic, highway_arrivals, ramp_arrivals, rng, p
     )
 
     # Initialize vehicle collections

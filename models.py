@@ -81,6 +81,7 @@ class DrivingParameters:
     relaxed_gap_acceptance: bool = True
     cooperative_lane_changes: bool = True
     cooperative_braking: bool = False
+    heterogeneous_drivers: bool = False
 
 
 @dataclass
