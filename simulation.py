@@ -16,7 +16,10 @@ from idm import find_leader, idm_acceleration
 from lane_changing import (
     change_lanes,
     merge_requests,
-    merging_acceleration
+    merging_acceleration,
+    occupied_lanes,
+    lane_neighbors,
+    update_lane_changes
 )
 
 
@@ -36,12 +39,18 @@ def move_vehicles(active_vehicles, dt, highway, p):
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
                 acceleration = min(acceleration, yielding)
         new_v = max(0.0, vehicle.v + acceleration * dt)
-        updates.append((vehicle, leader, new_v))
-    for vehicle, leader, new_v in updates:
+        leaders = [
+            lane_neighbors(vehicle, lane, active_vehicles)[0]
+            for lane in occupied_lanes(vehicle)
+        ]
+        updates.append((vehicle, leaders, new_v))
+    for vehicle, leaders, new_v in updates:
         new_x = vehicle.x + new_v * dt
-        if leader is not None:
-            max_x = leader.x - leader.length - 0.1
-            new_x = max(vehicle.x, min(new_x, max_x))
+        max_x = min(
+            (leader.x - leader.length - 0.1 for leader in leaders if leader is not None),
+            default=float("inf")
+        )
+        new_x = max(vehicle.x, min(new_x, max_x))
         vehicle.v = (new_x - vehicle.x) / dt
         vehicle.x = new_x
 
@@ -101,6 +110,8 @@ def simulate(highway, traffic, duration=600.0,
         move_vehicles(
             active_vehicles, next_t - t, highway, p
         )
+
+        update_lane_changes(active_vehicles, p, next_t)
 
         # Remove departing vehicles
         process_departures(
