@@ -172,3 +172,14 @@ def update_lane_changes(active_vehicles, p, t):
             vehicle.lane_changes += 1
             vehicle.last_lane_change_time = t
 
+
+def lateral_position(vehicle, p, t):
+    if vehicle.target_lane is None:
+        return float(vehicle.lane)
+
+    if p.lane_change_duration <= 0:
+        return float(vehicle.target_lane)
+
+    progress = min(1.0, max(0.0, (t - vehicle.lane_change_start) / p.lane_change_duration))
+    fraction = (1 - np.cos(np.pi * progress)) / 2
+    return vehicle.lane + (vehicle.target_lane - vehicle.lane) * fraction

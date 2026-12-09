@@ -19,7 +19,8 @@ from lane_changing import (
     merging_acceleration,
     occupied_lanes,
     lane_neighbors,
-    update_lane_changes
+    update_lane_changes,
+    lateral_position
 )
 
 
@@ -144,7 +145,7 @@ def simulate(highway, traffic, duration=600.0,
             frames.append((
                 t,
                 [
-                    (v.x, v.lane, v.route, v.length)
+                    (v.x, lateral_position(v, p, t), v.route, v.length)
                     for v in active_vehicles
                 ],
                 queue_lengths[-1]
