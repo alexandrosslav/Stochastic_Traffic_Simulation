@@ -16,6 +16,7 @@ from idm import find_leader, idm_acceleration
 from lane_changing import (
     LaneIndex,
     change_lanes,
+    desired_lane,
     merge_requests,
     merging_acceleration,
     update_lane_changes,
@@ -47,13 +48,13 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
             vehicle, active_vehicles, highway, p, acceleration, lane_index
         )
 
-        ramp = requests.get(vehicle.id)
+        requester = requests.get(vehicle.id)
         if (
-            ramp is not None
+            requester is not None
             and vehicle.route == "through"
-            and vehicle.lane == ramp.lane + 1
+            and vehicle.lane == desired_lane(requester, highway)
         ):
-            target = max(p.merge_min_speed, ramp.v - 2.0)
+            target = max(p.merge_min_speed, requester.v - 2.0)
 
             if vehicle.v > target:
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)

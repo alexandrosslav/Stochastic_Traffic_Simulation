@@ -238,26 +238,49 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p, lane_inde
     else:
         leader, follower = lane_index.neighbors(vehicle, target_lane)
 
-    return merge_margin(vehicle, leader, follower, p) >= 0
+    if merge_margin(vehicle, leader, follower, p) < 0:
+        return False
+
+    # Check the implied IDM braking of both affected vehicles explicitly.
+    # This is an initiation-time safety check, not a guarantee about future noise.
+    for rear, front in ((vehicle, leader), (follower, vehicle)):
+        if rear is None or front is None:
+            continue
+        gap = front.x - rear.x - front.length
+        if gap < rear.min_gap:
+            return False
+        if idm_acceleration(rear, front) < -p.safe_deceleration - 1e-9:
+            return False
+    return True
+
 
 def seeking_merge(vehicle, highway, p):
-    """True while a ramp driver is still actively looking for a gap, before the final decision zone."""
+    """Whether an entering or exiting driver is still seeking a mandatory gap."""
+    target = desired_lane(vehicle, highway)
     return (
-        vehicle.route == "entering"
-        and vehicle.lane in (0, 1)
+        vehicle.route in ("entering", "exiting")
         and vehicle.target_lane is None
-        and highway.entrance <= vehicle.x
+        and target != vehicle.lane
+        and abs(target - vehicle.lane) == 1
+        and target in highway.available_lanes(vehicle.x)
+        and (vehicle.route != "entering" or vehicle.x >= highway.entrance)
         and highway.exit - vehicle.x > p.merge_abandon_distance
     )
 
 
-def merge_requests(active_vehicles, highway, p, lane_index=None):
-    """Assign each active ramp driver a nearby target-lane follower that could help create space."""
+def merge_requests(active_vehicles, highway, p, lane_index=None, *, entering_only=False):
+    """Assign nearby target-lane followers to drivers seeking mandatory gaps.
+
+    Courtesy lane changes retain their original ramp-only behaviour;
+    cooperative braking can respond to either route.
+    """
     requests = {}
     for ramp in active_vehicles:
+        if entering_only and ramp.route != "entering":
+            continue
         if not seeking_merge(ramp, highway, p):
             continue
-        target_lane = ramp.lane + 1
+        target_lane = desired_lane(ramp, highway)
         if lane_index is None:
             _, follower = lane_neighbors(ramp, target_lane, active_vehicles)
         else:
@@ -286,7 +309,9 @@ def change_lanes(active_vehicles, highway, p, t):
             lane_index.add_occupancy(vehicle, target)
 
     if p.cooperative_lane_changes:
-        requests = merge_requests(active_vehicles, highway, p, lane_index)
+        requests = merge_requests(
+            active_vehicles, highway, p, lane_index, entering_only=True
+        )
         for vehicle in ordered:
             if (
                 vehicle.target_lane is not None
@@ -357,7 +382,7 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a, lane_in
     H = min(p.prediction_horizon, (highway.exit - p.merge_abandon_distance - vehicle.x) / max(vehicle.v + vehicle.max_acceleration * p.prediction_horizon, 1.0))
     if H < 0.5:
         return normal_a
-    target_lane = vehicle.lane + 1
+    target_lane = desired_lane(vehicle, highway)
     lower = min(0.0, max(-p.merge_deceleration, (p.merge_min_speed - vehicle.v) / H))
     if normal_a < lower:
         return normal_a
