@@ -145,14 +145,27 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a):
     return best_a
 
 
+def occupied_lanes(vehicle):
+    if vehicle.target_lane is None:
+        return [vehicle.lane]
+
+    return [vehicle.lane, vehicle.target_lane]
 
 
+def start_lane_change(vehicle, target_lane, t):
+    vehicle.target_lane = target_lane
+    vehicle.lane_change_start = t
 
 
+def update_lane_changes(active_vehicles, p, t):
+    for vehicle in active_vehicles:
+        if vehicle.target_lane is None:
+            continue
 
-
-
-
-
-
+        if t - vehicle.lane_change_start >= p.lane_change_duration:
+            vehicle.lane = vehicle.target_lane
+            vehicle.target_lane = None
+            vehicle.lane_change_start = None
+            vehicle.lane_changes += 1
+            vehicle.last_lane_change_time = t
 
