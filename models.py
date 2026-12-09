@@ -84,6 +84,7 @@ class DrivingParameters:
     cooperative_braking: bool = False
     heterogeneous_drivers: bool = False
     stochastic_lane_changes: bool = False
+    sigma: float = 0.0
 
 
 @dataclass

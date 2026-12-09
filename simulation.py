@@ -25,9 +25,12 @@ from lane_changing import (
 
 
 
-def move_vehicles(active_vehicles, dt, highway, p):
+def move_vehicles(active_vehicles, dt, highway, p, rng=None):
     """Compute accelerations from the old state and move front-to-back, with the original numerical overlap safeguard. No virtual obstacle at the exit."""
     updates = []
+    noise_scale = p.sigma * np.sqrt(dt)
+    if noise_scale > 0 and rng is None:
+        rng = np.random.default_rng()
     requests = merge_requests(active_vehicles, highway, p) if p.cooperative_braking else {}
     for vehicle in sorted(active_vehicles, key=lambda v: v.x, reverse=True):
         leader = find_leader(vehicle, active_vehicles)
@@ -39,7 +42,8 @@ def move_vehicles(active_vehicles, dt, highway, p):
             if vehicle.v > target:
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
                 acceleration = min(acceleration, yielding)
-        new_v = max(0.0, vehicle.v + acceleration * dt)
+        noise = noise_scale * rng.normal() if noise_scale > 0 else 0.0
+        new_v = max(0.0, vehicle.v + acceleration * dt + noise)
         leaders = [
             lane_neighbors(vehicle, lane, active_vehicles)[0]
             for lane in occupied_lanes(vehicle)
@@ -51,6 +55,8 @@ def move_vehicles(active_vehicles, dt, highway, p):
             (leader.x - leader.length - 0.1 for leader in leaders if leader is not None),
             default=float("inf")
         )
+        if p.sigma > 0 and vehicle.target_lane is not None and 0 in occupied_lanes(vehicle):
+            max_x = min(max_x, np.nextafter(highway.exit, -np.inf))
         new_x = max(vehicle.x, min(new_x, max_x))
         vehicle.v = (new_x - vehicle.x) / dt
         vehicle.x = new_x
@@ -61,6 +67,9 @@ def simulate(highway, traffic, duration=600.0,
 
     if p is None:
         p = DrivingParameters()
+
+    if not np.isfinite(p.sigma) or p.sigma < 0:
+        raise ValueError("sigma must be finite and nonnegative")
 
     rng = np.random.default_rng(seed)
 
@@ -109,7 +118,7 @@ def simulate(highway, traffic, duration=600.0,
 
         # Update positions and velocities
         move_vehicles(
-            active_vehicles, next_t - t, highway, p
+            active_vehicles, next_t - t, highway, p, rng
         )
 
         update_lane_changes(active_vehicles, p, next_t)
