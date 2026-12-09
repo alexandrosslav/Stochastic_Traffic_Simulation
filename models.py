@@ -61,6 +61,8 @@ class Vehicle:
     failed_merge: bool = False
     yielded_lane: bool = False
     last_lane_change_time: float = -float("inf")
+    target_lane: int | None = None
+    lane_change_start: float | None = None
 
 
 @dataclass
@@ -72,6 +74,7 @@ class DrivingParameters:
     prediction_horizon: float = 3.0
     cooperation_distance: float = 80.0
     lane_change_cooldown: float = 2.0
+    lane_change_duration: float = 4.0
     yield_deceleration: float = 1.5
 
     active_gap_seeking: bool = True
