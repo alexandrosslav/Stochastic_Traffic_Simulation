@@ -1,6 +1,7 @@
 from math import sqrt
 from models import Vehicle
 from lane_changing import occupies_lane
+from idm import idm_acceleration
 
 def generate_arrival_times(rate, duration, rng):
     arrivals = []
@@ -65,7 +66,40 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=
     return vehicles
 
 
-def can_enter(vehicle, active_vehicles):
+def fixed_speed_entry(vehicle, active_vehicles, traffic):
+    """Admit a mainline vehicle at its nominal speed if the gap permits."""
+    leader = min(
+        (
+            other for other in active_vehicles
+            if occupies_lane(other, vehicle.lane)
+        ),
+        key=lambda other: other.x,
+        default=None
+    )
+
+    if leader is None:
+        return vehicle.v
+
+    gap = leader.x - vehicle.x - leader.length
+
+    if gap < max(traffic.highway_entry_min_gap, vehicle.min_gap):
+        return None
+
+    if idm_acceleration(vehicle, leader) < -vehicle.comfortable_deceleration:
+        return None
+
+    return vehicle.v
+
+
+def can_enter(vehicle, active_vehicles, traffic=None):
+    if (
+        traffic is not None
+        and traffic.fixed_highway_entry
+        and vehicle.route != "entering"
+    ):
+        return fixed_speed_entry(vehicle, active_vehicles, traffic)
+
+    # Original adaptive entry mechanism
     entry_speed = vehicle.v
     k = 2 * sqrt(vehicle.max_acceleration * vehicle.comfortable_deceleration)
 
@@ -96,14 +130,14 @@ def process_arrivals(t, pending_vehicles, waiting_queues):
         waiting_queues[vehicle.lane].append(vehicle)
 
 
-def admit_vehicles(waiting_queues, active_vehicles):
+def admit_vehicles(waiting_queues, active_vehicles, traffic=None):
     for queue in waiting_queues.values():
         if not queue:
             continue
 
         vehicle = queue[0]
 
-        entry_speed = can_enter(vehicle, active_vehicles)
+        entry_speed = can_enter(vehicle, active_vehicles, traffic)
 
         if entry_speed is not None:
             vehicle.v = entry_speed

@@ -165,7 +165,7 @@ def simulate(highway, traffic, duration=600.0,
 
         # Admit waiting vehicles
         admit_vehicles(
-            waiting_queues, active_vehicles
+            waiting_queues, active_vehicles, traffic
         )
 
         # Record statistics

@@ -118,4 +118,7 @@ class TrafficParameters:
     highway_entry_speed: float = 90 / 3.6
     ramp_entry_speed: float = 70 / 3.6
 
+    fixed_highway_entry: bool = False
+    highway_entry_min_gap: float = 40.0
+
 
