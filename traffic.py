@@ -1,5 +1,5 @@
+from math import sqrt
 from models import Vehicle
-from idm import desired_gap
 from lane_changing import occupied_lanes
 
 
@@ -56,16 +56,23 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
 
 
 def can_enter(vehicle, active_vehicles):
+    entry_speed = vehicle.v
+    k = 2 * sqrt(vehicle.max_acceleration * vehicle.comfortable_deceleration)
+
     for other in active_vehicles:
         if vehicle.lane not in occupied_lanes(other):
             continue
 
         gap = other.x - vehicle.x - other.length
 
-        if gap < desired_gap(vehicle, other):
-            return False
+        if gap < vehicle.min_gap:
+            return None
 
-    return True
+        c = k * vehicle.time_headway - other.v
+        max_speed = (-c + sqrt(c**2 + 4 * k * (gap - vehicle.min_gap))) / 2
+        entry_speed = min(entry_speed, max_speed)
+
+    return entry_speed
 
 
 def process_arrivals(t, pending_vehicles, waiting_queues):
@@ -86,7 +93,10 @@ def admit_vehicles(waiting_queues, active_vehicles):
 
         vehicle = queue[0]
 
-        if can_enter(vehicle, active_vehicles):
+        entry_speed = can_enter(vehicle, active_vehicles)
+
+        if entry_speed is not None:
+            vehicle.v = entry_speed
             active_vehicles.append(queue.popleft())
 
 
