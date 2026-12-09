@@ -55,11 +55,11 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=
             vehicle.desired_speed = rng.uniform(80, 120) / 3.6
             vehicle.max_acceleration = rng.uniform(0.8, 2.2)
             vehicle.comfortable_deceleration = rng.uniform(1.5, 3.0)
-            vehicle.time_headway = rng.uniform(0.8, 2.2)
+            vehicle.time_headway = rng.uniform(0.7, 1.7)
 
     if p is not None and p.stochastic_lane_changes:
         for vehicle in vehicles:
-            vehicle.lane_change_duration = rng.uniform(3.0, 5.0)
+            vehicle.lane_change_duration = rng.uniform(2.0, 4.0)
 
     vehicles.sort(key=lambda vehicle: vehicle.arrival_time)
 

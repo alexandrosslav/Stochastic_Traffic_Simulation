@@ -71,7 +71,7 @@ class Vehicle:
     desired_speed: float = 100 / 3.6
     max_acceleration: float = 1.5
     comfortable_deceleration: float = 2.0
-    time_headway: float = 1.5
+    time_headway: float = 1.2
     reaction_time: float = 0.8
     min_gap: float = 2.0
 
@@ -90,15 +90,15 @@ class Vehicle:
 
 @dataclass
 class DrivingParameters:
-    safe_deceleration: float = 4.0
-    merge_min_speed: float = 60 / 3.6
-    merge_deceleration: float = 1.5
-    merge_abandon_distance: float = 100.0
+    safe_deceleration: float = 6.0
+    merge_min_speed: float = 45 / 3.6
+    merge_deceleration: float = 2.5
+    merge_abandon_distance: float = 50.0
     prediction_horizon: float = 3.0
     cooperation_distance: float = 80.0
     lane_change_cooldown: float = 2.0
-    lane_change_duration: float = 4.0
-    yield_deceleration: float = 1.5
+    lane_change_duration: float = 3.0
+    yield_deceleration: float = 2.5
 
     active_gap_seeking: bool = True
     relaxed_gap_acceptance: bool = True
@@ -123,7 +123,7 @@ class TrafficParameters:
     ramp_entry_speed: float = 70 / 3.6
 
     fixed_highway_entry: bool = False
-    highway_entry_min_gap: float = 40.0
+    highway_entry_min_gap: float = 30.0
     physical_upstream_queue: bool = False
 
 
