@@ -2,14 +2,25 @@ import numpy as np
 
 
 def find_leader(vehicle, active_vehicles):
-    leader = None
+    from lane_changing import occupied_lanes
+
+    leaders = {lane: None for lane in occupied_lanes(vehicle)}
 
     for other in active_vehicles:
-        if other.lane == vehicle.lane and other.x > vehicle.x:
-            if leader is None or other.x < leader.x:
-                leader = other
+        if other.x <= vehicle.x:
+            continue
 
-    return leader
+        for lane in occupied_lanes(other):
+            if lane not in leaders:
+                continue
+            if leaders[lane] is None or other.x < leaders[lane].x:
+                leaders[lane] = other
+
+    return min(
+        (leader for leader in leaders.values() if leader is not None),
+        key=lambda leader: idm_acceleration(vehicle, leader),
+        default=None
+    )
 
 
 def desired_gap(vehicle, leader):

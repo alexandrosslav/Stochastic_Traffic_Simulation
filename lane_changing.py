@@ -9,7 +9,7 @@ def lane_neighbors(vehicle, target_lane, active_vehicles):
     """Find the closest leader and follower in the target lane."""
     leader = follower = None
     for other in active_vehicles:
-        if other.id == vehicle.id or other.lane != target_lane:
+        if other.id == vehicle.id or target_lane not in occupied_lanes(other):
             continue
         if other.x >= vehicle.x:
             if leader is None or other.x < leader.x:
