@@ -2,9 +2,10 @@ from dataclasses import dataclass
 
 @dataclass
 class Highway:
-    weaving_length: float = 300.0
+    weaving_length: float = 900.0
     upstream_length: float = 500.0
     downstream_length: float = 500.0
+    divergence_length: float = 400.0
     speed_limit: float = 100 / 3.6
 
     @property
@@ -27,10 +28,18 @@ class Highway:
         if not self.start <= x < self.end:
             return []
 
-        if self.entrance <= x < self.exit:
-            return [0, 1, 2]
+        if x < self.entrance:
+            return [1, 2, 3]
 
-        return [1, 2]
+        return [0, 1, 2, 3]
+
+    def lane_center(self, lane, x):
+        if lane not in (0, 1) or self.divergence_length <= 0:
+            return float(lane)
+
+        progress = min(1.0, max(0.0, (x - self.exit) / self.divergence_length))
+        progress = progress * progress * (3 - 2 * progress)
+        return lane - 2 * progress
 
 
 @dataclass

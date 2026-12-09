@@ -83,7 +83,8 @@ def simulate(highway, traffic, duration=600.0,
     waiting_queues = {
         0: deque(),
         1: deque(),
-        2: deque()
+        2: deque(),
+        3: deque()
     }
 
     active_vehicles = []
@@ -145,7 +146,7 @@ def simulate(highway, traffic, duration=600.0,
             frames.append((
                 t,
                 [
-                    (v.x, lateral_position(v, p, t), v.route, v.length)
+                    (v.x, lateral_position(v, p, t, highway), v.route, v.length)
                     for v in active_vehicles
                 ],
                 queue_lengths[-1]

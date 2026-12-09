@@ -48,14 +48,15 @@ def desired_lane(vehicle, highway):
     if vehicle.route == "entering":
         if vehicle.lane == 0:
             return 1
+        if vehicle.lane == 1:
+            return 2
 
     if vehicle.route == "exiting":
-        if vehicle.lane == 2:
-            return 1
+        if vehicle.lane > 1:
+            return vehicle.lane - 1
 
-        if vehicle.lane == 1:
-            if highway.entrance <= vehicle.x < highway.exit:
-                return 0
+    if vehicle.route == "through" and vehicle.lane == 1:
+        return 2
 
     return vehicle.lane
 
@@ -64,13 +65,14 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
     """Check adjacent-lane availability and the immediate neighbours in that lane."""
     if vehicle.target_lane is not None:
         return False
+    if vehicle.x >= highway.exit:
+        return False
     if target_lane not in highway.available_lanes(vehicle.x) or abs(target_lane - vehicle.lane) != 1:
         return False
-    if 0 in (vehicle.lane, target_lane):
-        T = p.lane_change_duration
-        distance = (vehicle.v + vehicle.max_acceleration * T) * T
-        if vehicle.x + distance >= highway.exit:
-            return False
+    T = p.lane_change_duration
+    distance = (vehicle.v + vehicle.max_acceleration * T) * T
+    if vehicle.x + distance >= highway.exit:
+        return False
     leader, follower = lane_neighbors(vehicle, target_lane, active_vehicles)
     return merge_margin(vehicle, leader, follower, p) >= 0
 
@@ -173,13 +175,15 @@ def update_lane_changes(active_vehicles, p, t):
             vehicle.last_lane_change_time = t
 
 
-def lateral_position(vehicle, p, t):
+def lateral_position(vehicle, p, t, highway):
     if vehicle.target_lane is None:
-        return float(vehicle.lane)
+        return highway.lane_center(vehicle.lane, vehicle.x)
 
     if p.lane_change_duration <= 0:
-        return float(vehicle.target_lane)
+        return highway.lane_center(vehicle.target_lane, vehicle.x)
 
     progress = min(1.0, max(0.0, (t - vehicle.lane_change_start) / p.lane_change_duration))
     fraction = (1 - np.cos(np.pi * progress)) / 2
-    return vehicle.lane + (vehicle.target_lane - vehicle.lane) * fraction
+    source_y = highway.lane_center(vehicle.lane, vehicle.x)
+    target_y = highway.lane_center(vehicle.target_lane, vehicle.x)
+    return source_y + (target_y - source_y) * fraction

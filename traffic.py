@@ -31,7 +31,7 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
             id=len(vehicles),
             x=highway.start,
             v=traffic.highway_entry_speed,
-            lane=int(rng.integers(1, 3)),
+            lane=int(rng.integers(1, 4)),
             route=route,
             arrival_time=t
         )
@@ -92,15 +92,12 @@ def admit_vehicles(waiting_queues, active_vehicles):
 
 
 def process_departures(active_vehicles, completed_vehicles, highway):
-    """Vehicles still in lane 0 at the exit leave the road; ramp vehicles record a failed merge."""
     remaining = []
     for vehicle in active_vehicles:
         if vehicle.x >= highway.exit:
-            if vehicle.lane == 0:
-                if vehicle.route == 'entering':
-                    vehicle.failed_merge = True
-                vehicle.completed = True
-            elif vehicle.route == 'exiting':
+            if vehicle.route == 'entering' and vehicle.lane < 2:
+                vehicle.failed_merge = True
+            elif vehicle.route == 'exiting' and vehicle.lane >= 2:
                 vehicle.missed_exit = True
         if vehicle.x >= highway.end:
             vehicle.completed = True
