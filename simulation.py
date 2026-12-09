@@ -24,37 +24,61 @@ from lane_changing import (
 
 
 
-def move_vehicles(active_vehicles, dt, highway, p):
-    """Compute accelerations from the old state and move front-to-back, with the original numerical overlap safeguard. No virtual obstacle at the exit."""
+def move_vehicles(active_vehicles, dt, highway, p, rng=None):
+    """Compute stochastic velocity updates and move vehicles front-to-back."""
     updates = []
+
     lane_index = LaneIndex(active_vehicles)
-    requests = merge_requests(active_vehicles, highway, p, lane_index) if p.cooperative_braking else {}
+
+    noise_scale = p.sigma * np.sqrt(dt)
+    if noise_scale > 0 and rng is None:
+        rng = np.random.default_rng()
+
+    requests = (
+        merge_requests(active_vehicles, highway, p, lane_index)
+        if p.cooperative_braking else {}
+    )
+
     for vehicle in sorted(active_vehicles, key=lambda v: v.x, reverse=True):
         leader = find_leader(vehicle, active_vehicles, lane_index)
         acceleration = idm_acceleration(vehicle, leader)
+
         acceleration = merging_acceleration(
             vehicle, active_vehicles, highway, p, acceleration, lane_index
         )
-        if vehicle.lane == 1 and vehicle.route == 'through' and (vehicle.id in requests):
+
+        if vehicle.lane == 1 and vehicle.route == 'through' and vehicle.id in requests:
             ramp = requests[vehicle.id]
             target = max(p.merge_min_speed, ramp.v - 2.0)
+
             if vehicle.v > target:
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
                 acceleration = min(acceleration, yielding)
-        new_v = max(0.0, vehicle.v + acceleration * dt)
+
+        noise = noise_scale * rng.normal() if noise_scale > 0 else 0.0
+        new_v = max(0.0, vehicle.v + acceleration * dt + noise)
+
         leaders = lane_index.leaders(vehicle)
         updates.append((vehicle, leaders, new_v))
+
     for vehicle, leaders, new_v in updates:
         new_x = vehicle.x + new_v * dt
+
         max_x = min(
-            (leader.x - leader.length - 0.1 for leader in leaders if leader is not None),
+            (leader.x - leader.length - 0.1
+             for leader in leaders if leader is not None),
             default=float("inf")
         )
+
+        if p.sigma > 0 and vehicle.target_lane is not None:
+            max_x = min(max_x, np.nextafter(highway.exit, -np.inf))
+
         new_x = max(vehicle.x, min(new_x, max_x))
+
         vehicle.v = (new_x - vehicle.x) / dt
         vehicle.x = new_x
-    return sum(vehicle.v for vehicle, _, _ in updates), len(updates)
 
+    return sum(vehicle.v for vehicle, _, _ in updates), len(updates)
 
 def simulate(highway, traffic, duration=600.0,
              dt=0.1, seed=42, p=None, record_frames=True,
@@ -62,6 +86,9 @@ def simulate(highway, traffic, duration=600.0,
 
     if p is None:
         p = DrivingParameters()
+
+    if not np.isfinite(p.sigma) or p.sigma < 0:
+        raise ValueError("sigma must be finite and nonnegative")
 
     rng = np.random.default_rng(seed)
 
@@ -75,7 +102,7 @@ def simulate(highway, traffic, duration=600.0,
     )
 
     vehicles = generate_vehicles(
-        highway, traffic, highway_arrivals, ramp_arrivals, rng
+        highway, traffic, highway_arrivals, ramp_arrivals, rng, p
     )
 
     # Initialize vehicle collections
@@ -115,7 +142,7 @@ def simulate(highway, traffic, duration=600.0,
 
         # Update positions and velocities
         step_speed_sum, step_vehicle_count = move_vehicles(
-            active_vehicles, next_t - t, highway, p
+            active_vehicles, next_t - t, highway, p, rng
         )
         step_duration = next_t - t
         speed_vehicle_seconds += step_speed_sum * step_duration

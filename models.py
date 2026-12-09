@@ -85,6 +85,7 @@ class Vehicle:
     last_lane_change_time: float = -float("inf")
     target_lane: int | None = None
     lane_change_start: float | None = None
+    lane_change_duration: float | None = None
 
 
 @dataclass
@@ -103,6 +104,9 @@ class DrivingParameters:
     relaxed_gap_acceptance: bool = True
     cooperative_lane_changes: bool = True
     cooperative_braking: bool = False
+    heterogeneous_drivers: bool = False
+    stochastic_lane_changes: bool = False
+    sigma: float = 0.0
 
 
 @dataclass
