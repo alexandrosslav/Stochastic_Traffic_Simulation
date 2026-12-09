@@ -333,6 +333,24 @@ def change_lanes(active_vehicles, highway, p, t):
                     lane_index.add_occupancy(vehicle, target)
                     vehicle.yielded_lane = True
 
+    # Exiting drivers have already secured their exit in lane 1.
+    # Let them move into lane 0 opportunistically, after mandatory
+    # and courtesy manoeuvres, without requesting additional cooperation.
+    for vehicle in ordered:
+        if (
+            vehicle.route != "exiting"
+            or vehicle.lane != 1
+            or vehicle.target_lane is not None
+            or vehicle.missed_exit
+            or t - vehicle.last_lane_change_time < p.lane_change_cooldown
+        ):
+            continue
+        if can_change_lane(
+            vehicle, 0, active_vehicles, highway, p, lane_index
+        ):
+            start_lane_change(vehicle, 0, t)
+            lane_index.add_occupancy(vehicle, 0)
+
     if not p.discretionary_lane_changes:
         return
 
