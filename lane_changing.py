@@ -60,6 +60,12 @@ def desired_lane(vehicle, highway):
     return vehicle.lane
 
 
+def get_lane_change_duration(vehicle, p):
+    if vehicle.lane_change_duration is None:
+        return p.lane_change_duration
+    return vehicle.lane_change_duration
+
+
 def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
     """Check adjacent-lane availability and the immediate neighbours in that lane."""
     if vehicle.target_lane is not None:
@@ -67,7 +73,7 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p):
     if target_lane not in highway.available_lanes(vehicle.x) or abs(target_lane - vehicle.lane) != 1:
         return False
     if 0 in (vehicle.lane, target_lane):
-        T = p.lane_change_duration
+        T = get_lane_change_duration(vehicle, p)
         distance = (vehicle.v + vehicle.max_acceleration * T) * T
         if vehicle.x + distance >= highway.exit:
             return False
@@ -165,7 +171,7 @@ def update_lane_changes(active_vehicles, p, t):
         if vehicle.target_lane is None:
             continue
 
-        if t - vehicle.lane_change_start >= p.lane_change_duration:
+        if t - vehicle.lane_change_start >= get_lane_change_duration(vehicle, p):
             vehicle.lane = vehicle.target_lane
             vehicle.target_lane = None
             vehicle.lane_change_start = None
@@ -177,9 +183,10 @@ def lateral_position(vehicle, p, t):
     if vehicle.target_lane is None:
         return float(vehicle.lane)
 
-    if p.lane_change_duration <= 0:
+    duration = get_lane_change_duration(vehicle, p)
+    if duration <= 0:
         return float(vehicle.target_lane)
 
-    progress = min(1.0, max(0.0, (t - vehicle.lane_change_start) / p.lane_change_duration))
+    progress = min(1.0, max(0.0, (t - vehicle.lane_change_start) / duration))
     fraction = (1 - np.cos(np.pi * progress)) / 2
     return vehicle.lane + (vehicle.target_lane - vehicle.lane) * fraction
