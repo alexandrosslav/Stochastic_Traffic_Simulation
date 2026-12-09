@@ -1,0 +1,153 @@
+import numpy as np
+from collections import deque
+
+from models import DrivingParameters
+
+from traffic import (
+    generate_arrival_times,
+    generate_vehicles,
+    process_arrivals,
+    admit_vehicles,
+    process_departures
+)
+
+from idm import find_leader, idm_acceleration
+
+from lane_changing import (
+    change_lanes,
+    merge_requests,
+    merging_acceleration
+)
+
+
+
+def move_vehicles(active_vehicles, dt, highway, p):
+    """Compute accelerations from the old state and move front-to-back, with the original numerical overlap safeguard. No virtual obstacle at the exit."""
+    updates = []
+    requests = merge_requests(active_vehicles, highway, p) if p.cooperative_braking else {}
+    for vehicle in sorted(active_vehicles, key=lambda v: v.x, reverse=True):
+        leader = find_leader(vehicle, active_vehicles)
+        acceleration = idm_acceleration(vehicle, leader)
+        acceleration = merging_acceleration(vehicle, active_vehicles, highway, p, acceleration)
+        if vehicle.lane == 1 and vehicle.route == 'through' and (vehicle.id in requests):
+            ramp = requests[vehicle.id]
+            target = max(p.merge_min_speed, ramp.v - 2.0)
+            if vehicle.v > target:
+                yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
+                acceleration = min(acceleration, yielding)
+        new_v = max(0.0, vehicle.v + acceleration * dt)
+        updates.append((vehicle, leader, new_v))
+    for vehicle, leader, new_v in updates:
+        new_x = vehicle.x + new_v * dt
+        if leader is not None:
+            max_x = leader.x - leader.length - 0.1
+            new_x = max(vehicle.x, min(new_x, max_x))
+        vehicle.v = (new_x - vehicle.x) / dt
+        vehicle.x = new_x
+
+
+def simulate(highway, traffic, duration=600.0,
+             dt=0.1, seed=42, p=None):
+
+    if p is None:
+        p = DrivingParameters()
+
+    rng = np.random.default_rng(seed)
+
+    # Generate arrivals
+    highway_arrivals = generate_arrival_times(
+        traffic.highway_arrival_rate, duration, rng
+    )
+
+    ramp_arrivals = generate_arrival_times(
+        traffic.ramp_arrival_rate, duration, rng
+    )
+
+    vehicles = generate_vehicles(
+        highway, traffic, highway_arrivals, ramp_arrivals, rng
+    )
+
+    # Initialize vehicle collections
+    pending_vehicles = deque(vehicles)
+
+    waiting_queues = {
+        0: deque(),
+        1: deque(),
+        2: deque()
+    }
+
+    active_vehicles = []
+    completed_vehicles = []
+
+    # Store statistics
+    times = [0.0]
+    active_counts = [0]
+    queue_lengths = [0]
+
+    # Store animation frames
+    frames = [(0.0, [], 0)]
+
+    t = 0.0
+
+    # Main simulation loop
+    for step in range(1, int(np.ceil(duration / dt)) + 1):
+
+        next_t = min(step * dt, duration)
+
+        # Perform lane changes
+        change_lanes(active_vehicles, highway, p, t)
+
+        # Update positions and velocities
+        move_vehicles(
+            active_vehicles, next_t - t, highway, p
+        )
+
+        # Remove departing vehicles
+        process_departures(
+            active_vehicles, completed_vehicles, highway
+        )
+
+        # Advance time
+        t = next_t
+
+        # Process new arrivals
+        process_arrivals(
+            t, pending_vehicles, waiting_queues
+        )
+
+        # Admit waiting vehicles
+        admit_vehicles(
+            waiting_queues, active_vehicles
+        )
+
+        # Record statistics
+        times.append(t)
+        active_counts.append(len(active_vehicles))
+
+        queue_lengths.append(
+            sum(len(q) for q in waiting_queues.values())
+        )
+
+        # Record animation snapshots
+        if step % 5 == 0:
+            frames.append((
+                t,
+                [
+                    (v.x, v.lane, v.route, v.length)
+                    for v in active_vehicles
+                ],
+                queue_lengths[-1]
+            ))
+
+    return {
+        "vehicles": vehicles,
+        "active_vehicles": active_vehicles,
+        "completed_vehicles": completed_vehicles,
+        "waiting_queues": waiting_queues,
+        "pending_vehicles": pending_vehicles,
+        "times": times,
+        "active_counts": active_counts,
+        "queue_lengths": queue_lengths,
+        "frames": frames
+    }
+

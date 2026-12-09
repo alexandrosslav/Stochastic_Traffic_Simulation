@@ -1,0 +1,113 @@
+from models import Vehicle
+from idm import desired_gap
+
+
+def generate_arrival_times(rate, duration, rng):
+    arrivals = []
+    t = 0.0
+
+    while True:
+        t += rng.exponential(scale=1 / rate)
+
+        if t >= duration:
+            break
+
+        arrivals.append(t)
+
+    return arrivals
+
+def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng):
+    vehicles = []
+
+    for t in highway_arrivals:
+        route = (
+            "exiting"
+            if rng.random() < traffic.exit_probability
+            else "through"
+        )
+
+        vehicle = Vehicle(
+            id=len(vehicles),
+            x=highway.start,
+            v=traffic.highway_entry_speed,
+            lane=int(rng.integers(1, 3)),
+            route=route,
+            arrival_time=t
+        )
+
+        vehicles.append(vehicle)
+
+    for t in ramp_arrivals:
+        vehicle = Vehicle(
+            id=len(vehicles),
+            x=highway.entrance,
+            v=traffic.ramp_entry_speed,
+            lane=0,
+            route="entering",
+            arrival_time=t
+        )
+
+        vehicles.append(vehicle)
+
+    vehicles.sort(key=lambda vehicle: vehicle.arrival_time)
+
+    return vehicles
+
+
+def can_enter(vehicle, active_vehicles):
+    for other in active_vehicles:
+        if other.lane != vehicle.lane:
+            continue
+
+        gap = other.x - vehicle.x - other.length
+
+        if gap < desired_gap(vehicle, other):
+            return False
+
+    return True
+
+
+def process_arrivals(t, pending_vehicles, waiting_queues):
+    while pending_vehicles:
+        vehicle = pending_vehicles[0]
+
+        if vehicle.arrival_time > t:
+            break
+
+        pending_vehicles.popleft()
+        waiting_queues[vehicle.lane].append(vehicle)
+
+
+def admit_vehicles(waiting_queues, active_vehicles):
+    for queue in waiting_queues.values():
+        if not queue:
+            continue
+
+        vehicle = queue[0]
+
+        if can_enter(vehicle, active_vehicles):
+            active_vehicles.append(queue.popleft())
+
+
+
+def process_departures(active_vehicles, completed_vehicles, highway):
+    """Vehicles still in lane 0 at the exit leave the road; ramp vehicles record a failed merge."""
+    remaining = []
+    for vehicle in active_vehicles:
+        if vehicle.x >= highway.exit:
+            if vehicle.lane == 0:
+                if vehicle.route == 'entering':
+                    vehicle.failed_merge = True
+                vehicle.completed = True
+            elif vehicle.route == 'exiting':
+                vehicle.missed_exit = True
+        if vehicle.x >= highway.end:
+            vehicle.completed = True
+        if vehicle.completed:
+            completed_vehicles.append(vehicle)
+        else:
+            remaining.append(vehicle)
+    active_vehicles[:] = remaining
+
+
+
