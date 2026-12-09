@@ -108,6 +108,10 @@ class DrivingParameters:
     stochastic_lane_changes: bool = False
     sigma: float = 0.0
 
+    # Optional speed-motivated lane changes between continuing lanes.
+    discretionary_lane_changes: bool = False
+    lane_change_min_gain: float = 0.3  # m/s^2
+
 
 @dataclass
 class TrafficParameters:

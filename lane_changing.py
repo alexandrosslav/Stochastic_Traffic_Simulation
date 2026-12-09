@@ -1,5 +1,6 @@
 import numpy as np
 from bisect import bisect_left, bisect_right
+from idm import idm_acceleration
 
 
 def occupies_lane(vehicle, lane):
@@ -241,7 +242,13 @@ def can_change_lane(vehicle, target_lane, active_vehicles, highway, p, lane_inde
 
 def seeking_merge(vehicle, highway, p):
     """True while a ramp driver is still actively looking for a gap, before the final decision zone."""
-    return vehicle.route == 'entering' and vehicle.lane == 0 and vehicle.target_lane is None and highway.entrance <= vehicle.x and (highway.exit - vehicle.x > p.merge_abandon_distance)
+    return (
+        vehicle.route == "entering"
+        and vehicle.lane in (0, 1)
+        and vehicle.target_lane is None
+        and highway.entrance <= vehicle.x
+        and highway.exit - vehicle.x > p.merge_abandon_distance
+    )
 
 
 def merge_requests(active_vehicles, highway, p, lane_index=None):
@@ -250,10 +257,11 @@ def merge_requests(active_vehicles, highway, p, lane_index=None):
     for ramp in active_vehicles:
         if not seeking_merge(ramp, highway, p):
             continue
+        target_lane = ramp.lane + 1
         if lane_index is None:
-            _, follower = lane_neighbors(ramp, 1, active_vehicles)
+            _, follower = lane_neighbors(ramp, target_lane, active_vehicles)
         else:
-            _, follower = lane_index.neighbors(ramp, 1)
+            _, follower = lane_index.neighbors(ramp, target_lane)
         if follower is not None and ramp.x - follower.x <= p.cooperation_distance:
             previous = requests.get(follower.id)
             if previous is None or ramp.x < previous.x:
@@ -262,9 +270,11 @@ def merge_requests(active_vehicles, highway, p, lane_index=None):
 
 
 def change_lanes(active_vehicles, highway, p, t):
-    """First process route-required changes; then courtesy changes and returns to lane 1."""
+    """Prioritize route-required changes, then courtesy and discretionary changes."""
     lane_index = LaneIndex(active_vehicles)
     ordered = sorted(active_vehicles, key=lambda v: v.x, reverse=True)
+
+    # Mandatory adjacent changes have priority over optional manoeuvres.
     for vehicle in ordered:
         if vehicle.target_lane is not None:
             continue
@@ -274,23 +284,70 @@ def change_lanes(active_vehicles, highway, p, t):
         ):
             start_lane_change(vehicle, target, t)
             lane_index.add_occupancy(vehicle, target)
-    if not p.cooperative_lane_changes:
+
+    if p.cooperative_lane_changes:
+        requests = merge_requests(active_vehicles, highway, p, lane_index)
+        for vehicle in ordered:
+            if (
+                vehicle.target_lane is not None
+                or vehicle.route != "through"
+                or t - vehicle.last_lane_change_time < p.lane_change_cooldown
+            ):
+                continue
+            ramp = requests.get(vehicle.id)
+            if (
+                ramp is not None
+                and vehicle.lane in (1, 2)
+                and vehicle.lane == ramp.lane + 1
+            ):
+                target = vehicle.lane + 1
+                if can_change_lane(
+                    vehicle, target, active_vehicles, highway, p, lane_index
+                ):
+                    start_lane_change(vehicle, target, t)
+                    lane_index.add_occupancy(vehicle, target)
+                    vehicle.yielded_lane = True
+
+    if not p.discretionary_lane_changes:
         return
-    requests = merge_requests(active_vehicles, highway, p, lane_index)
+
+    # Do not refill a gap in lane 2 while a nearby ramp vehicle needs it.
+    merge_positions = sorted(
+        ramp.x for ramp in active_vehicles
+        if p.cooperative_lane_changes
+        and ramp.lane == 1
+        and seeking_merge(ramp, highway, p)
+    )
     for vehicle in ordered:
-        if vehicle.target_lane is not None or vehicle.route != 'through' or t - vehicle.last_lane_change_time < p.lane_change_cooldown:
+        if (
+            vehicle.target_lane is not None
+            or vehicle.route != "through"
+            or vehicle.lane not in (2, 3)
+            or t - vehicle.last_lane_change_time < p.lane_change_cooldown
+        ):
             continue
-        if vehicle.lane == 1 and vehicle.id in requests:
-            if can_change_lane(vehicle, 2, active_vehicles, highway, p, lane_index):
-                start_lane_change(vehicle, 2, t)
-                lane_index.add_occupancy(vehicle, 2)
-                vehicle.yielded_lane = True
-        elif vehicle.lane == 2 and vehicle.yielded_lane:
-            nearby = any((seeking_merge(ramp, highway, p) and abs(ramp.x - vehicle.x) <= p.cooperation_distance for ramp in active_vehicles))
-            if not nearby and can_change_lane(vehicle, 1, active_vehicles, highway, p, lane_index):
-                start_lane_change(vehicle, 1, t)
-                lane_index.add_occupancy(vehicle, 1)
-                vehicle.yielded_lane = False
+        target = 3 if vehicle.lane == 2 else 2
+        if target == 2:
+            i = bisect_left(merge_positions, vehicle.x - p.cooperation_distance)
+            if (
+                i < len(merge_positions)
+                and merge_positions[i] <= vehicle.x + p.cooperation_distance
+            ):
+                continue
+        if not can_change_lane(
+            vehicle, target, active_vehicles, highway, p, lane_index
+        ):
+            continue
+        current_leader, _ = lane_index.neighbors(vehicle, vehicle.lane)
+        target_leader, _ = lane_index.neighbors(vehicle, target)
+        gain = (
+            idm_acceleration(vehicle, target_leader)
+            - idm_acceleration(vehicle, current_leader)
+        )
+        if gain >= p.lane_change_min_gain:
+            start_lane_change(vehicle, target, t)
+            lane_index.add_occupancy(vehicle, target)
+            vehicle.yielded_lane = False
 
 
 def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a, lane_index=None):
@@ -300,6 +357,7 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a, lane_in
     H = min(p.prediction_horizon, (highway.exit - p.merge_abandon_distance - vehicle.x) / max(vehicle.v + vehicle.max_acceleration * p.prediction_horizon, 1.0))
     if H < 0.5:
         return normal_a
+    target_lane = vehicle.lane + 1
     lower = min(0.0, max(-p.merge_deceleration, (p.merge_min_speed - vehicle.v) / H))
     if normal_a < lower:
         return normal_a
@@ -307,11 +365,11 @@ def merging_acceleration(vehicle, active_vehicles, highway, p, normal_a, lane_in
     if lane_index is None:
         projected_vehicles = [
             other for other in active_vehicles
-            if other.id != vehicle.id and occupies_lane(other, 1)
+            if other.id != vehicle.id and occupies_lane(other, target_lane)
         ]
     else:
         projected_vehicles = [
-            other for other in lane_index.vehicles_in_lane(1)
+            other for other in lane_index.vehicles_in_lane(target_lane)
             if other.id != vehicle.id
         ]
     projected_lane = [
