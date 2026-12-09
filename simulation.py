@@ -47,8 +47,12 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
             vehicle, active_vehicles, highway, p, acceleration, lane_index
         )
 
-        if vehicle.lane == 1 and vehicle.route == 'through' and vehicle.id in requests:
-            ramp = requests[vehicle.id]
+        ramp = requests.get(vehicle.id)
+        if (
+            ramp is not None
+            and vehicle.route == "through"
+            and vehicle.lane == ramp.lane + 1
+        ):
             target = max(p.merge_min_speed, ramp.v - 2.0)
 
             if vehicle.v > target:
