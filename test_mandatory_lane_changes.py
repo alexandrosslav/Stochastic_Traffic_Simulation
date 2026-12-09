@@ -53,7 +53,7 @@ class MandatoryLaneChangeTests(unittest.TestCase):
         exiting = vehicle(0, 100, 3, "exiting")
         # A nearby leader in the target lane is slower. Braking improves
         # the projected front gap while ordinary IDM sees a free road.
-        leader = vehicle(1, 110, 2, "through", speed=20.0)
+        leader = vehicle(1, 140, 2, "through", speed=20.0)
         cars = [exiting, leader]
         normal_a = idm_acceleration(exiting, None)
         chosen_a = merging_acceleration(exiting, cars, self.road,
