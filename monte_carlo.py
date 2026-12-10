@@ -25,6 +25,7 @@ class ReplicationSummary:
     mean_active_vehicles: float
     mean_queue_length: float
     max_queue_length: int
+    desired_direction_exit_ratio: float | None
 
 
 def _run_replication(
@@ -54,6 +55,7 @@ def _run_replication(
         progress_callback=report_progress
     )
     vehicles = results["vehicles"]
+    completed_vehicles = results["completed_vehicles"]
     active_counts = results["active_counts"]
     queue_lengths = results["queue_lengths"]
     average_speed_mps = results["average_speed_mps"]
@@ -61,9 +63,9 @@ def _run_replication(
     return ReplicationSummary(
         seed=seed,
         generated_vehicles=len(vehicles),
-        completed_vehicles=len(results["completed_vehicles"]),
+        completed_vehicles=len(completed_vehicles),
         average_throughput_vehicles_per_hour=(
-            len(results["completed_vehicles"]) * 3600 / duration
+            len(completed_vehicles) * 3600 / duration
             if duration > 0
             else None
         ),
@@ -77,7 +79,13 @@ def _run_replication(
         lane_changes=sum(vehicle.lane_changes for vehicle in vehicles),
         mean_active_vehicles=sum(active_counts) / len(active_counts),
         mean_queue_length=sum(queue_lengths) / len(queue_lengths),
-        max_queue_length=max(queue_lengths, default=0)
+        max_queue_length=max(queue_lengths, default=0),
+        desired_direction_exit_ratio=(
+            sum(not vehicle.failed_merge and not vehicle.missed_exit for vehicle in completed_vehicles)
+            / len(completed_vehicles)
+            if completed_vehicles
+            else None
+        ),
     )
 
 
