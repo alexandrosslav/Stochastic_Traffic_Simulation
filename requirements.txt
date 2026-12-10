@@ -2,6 +2,7 @@ numpy
 scipy
 matplotlib
 pandas
+openpyxl
 SALib
 numba
 jupyter
