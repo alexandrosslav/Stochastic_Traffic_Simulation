@@ -6,8 +6,13 @@ from matplotlib.patches import Rectangle
 
 
 
-def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
-
+def animate_simulation(
+    highway, results, start_time=0, end_time=float("inf"), *, scenario_label=""
+):
+    selected_frames = [
+        frame for frame in results["frames"]
+        if start_time <= frame[0] <= end_time
+    ]
     left = highway.start
     if results.get("physical_upstream_queue", False):
         left = min(
@@ -96,13 +101,19 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
     colors = {
         "through": "royalblue",
         "entering": "forestgreen",
-        "exiting": "darkorange"
+        "exiting": "darkorange",
+        "incident": "black"
     }
 
     # Legend
     for route, color in colors.items():
         ax.plot([], [], color=color, linewidth=5, label=route)
 
+    if any(
+        len(car) > 6 and car[6] == "av"
+        for _, vehicles, _ in selected_frames for car in vehicles
+    ):
+        ax.plot([], [], color="purple", linewidth=5, label="AV (all routes)")
     ax.legend(loc="upper left", bbox_to_anchor=(1, 1))
 
     car_patches = []
@@ -120,18 +131,21 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
 
         # Draw vehicles at their actual longitudinal size
         active_count = 0
+        active_av = 0
         for vehicle_data in vehicles:
             x, lane, route, length, *dimensions = vehicle_data
             width = dimensions[0] if dimensions else 1.8
             waiting_on_ramp = len(dimensions) > 1 and dimensions[1]
             active_count += not waiting_on_ramp
+            is_av = len(dimensions) > 2 and dimensions[2] == "av"
+            active_av += is_av and not waiting_on_ramp
             car_width = width / highway.lane_width
 
             car = Rectangle(
                 (x - length, lane - car_width / 2),
                 length,
                 car_width,
-                facecolor=colors[route],
+                facecolor="purple" if is_av else colors[route],
                 edgecolor="#202124",
                 linewidth=0.35,
                 linestyle="--" if waiting_on_ramp else "-",
@@ -142,17 +156,13 @@ def animate_simulation(highway, results, start_time=0, end_time=float("inf")):
             car_patches.append(car)
 
         title.set_text(
-            f"Time: {t:.1f} s | "
+            f"{scenario_label + ' | ' if scenario_label else ''}Time: {t:.1f} s | "
             f"Active: {active_count} | "
             f"Waiting: {waiting}"
+            f"{f' | Active AV: {active_av}' if active_av else ''}"
         )
 
         return (*car_patches, title)
-
-    selected_frames = [
-            frame for frame in results["frames"]
-            if start_time <= frame[0] <= end_time
-        ]
 
     anim = FuncAnimation(
         fig,
@@ -174,4 +184,24 @@ def rolling_average(values, window):
         np.ones(window) / window,
         mode="valid"
     )
+
+
+def save_detector_plot(measurements, output_path):
+    """Save detector flow, spot speed and upstream waiting queue by interval."""
+    intervals = measurements["intervals"]
+    times = [(row["start_s"] + row["end_s"]) / 120 for row in intervals]
+    fig, axes = plt.subplots(3, 1, figsize=(9, 8), sharex=True)
+    axes[0].plot(times, [row["flow_veh_per_hour"] for row in intervals])
+    axes[0].set_ylabel("Flow (veh/h)")
+    axes[1].plot(times, [
+        row["time_mean_speed_kmh"] if row["time_mean_speed_kmh"] is not None
+        else np.nan for row in intervals
+    ])
+    axes[1].set_ylabel("Spot speed (km/h)")
+    axes[2].plot(times, [row["mean_waiting_queue"] for row in intervals])
+    axes[2].set_ylabel("Waiting queue (veh)")
+    axes[2].set_xlabel("Simulation time (min)")
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=200)
+    plt.close(fig)
 

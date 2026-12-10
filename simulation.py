@@ -6,6 +6,8 @@ from models import DrivingParameters
 from traffic import (
     generate_arrival_times,
     generate_vehicles,
+    assign_av_types,
+    assign_phantom_events,
     process_arrivals,
     admit_vehicles,
     process_departures
@@ -13,6 +15,13 @@ from traffic import (
 
 from demand import generate_arrival_times_nhpp
 from idm import find_leader, idm_acceleration
+from measurements import TrafficMeasurements
+from levy import (
+    make_blocker, phantom_deceleration, sample_incidents, validate_incidents,
+)
+from sde import ou_exact_update
+from config import SeedTree
+from lane_changing import occupies_lane
 
 from lane_changing import (
     LaneIndex,
@@ -26,14 +35,23 @@ from lane_changing import (
 
 
 
-def move_vehicles(active_vehicles, dt, highway, p, rng=None):
-    """Compute stochastic velocity updates and move vehicles front-to-back."""
+def move_vehicles(active_vehicles, dt, highway, p, rng=None, noise_tree=None):
+    """Compute stochastic velocity updates and move vehicles front-to-back.
+
+    White noise: dv = a dt + sigma dW (Euler-Maruyama). OU noise: dv = (a + xi) dt with
+    xi an exact-transition OU process. Phantom braking caps the acceleration at -depth
+    while a pulse of the vehicle's schedule is active. Blockers do not move.
+    """
     updates = []
 
     lane_index = LaneIndex(active_vehicles)
 
-    noise_scale = p.sigma * np.sqrt(dt)
-    if noise_scale > 0 and rng is None:
+    root_dt = np.sqrt(dt)
+    noise_scale = p.sigma * root_dt
+    if rng is None and (noise_scale > 0 or any(
+        v.driver_noise_sigma is not None and v.driver_noise_sigma > 0
+        for v in active_vehicles
+    )):
         rng = np.random.default_rng()
 
     requests = (
@@ -41,7 +59,11 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
         if p.cooperative_braking else {}
     )
 
+    ou_noise = p.noise_model == "ou"
+
     for vehicle in sorted(active_vehicles, key=lambda v: v.x, reverse=True):
+        if vehicle.blocker:
+            continue
         leader = find_leader(vehicle, active_vehicles, lane_index)
         acceleration = idm_acceleration(vehicle, leader)
 
@@ -61,7 +83,37 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
                 yielding = max(-p.yield_deceleration, (target - vehicle.v) / 2.0)
                 acceleration = min(acceleration, yielding)
 
-        noise = noise_scale * rng.normal() if noise_scale > 0 else 0.0
+        if vehicle.phantom_events:
+            depth = phantom_deceleration(vehicle.phantom_events, vehicle.on_road_time)
+            if depth > 0:
+                acceleration = min(acceleration, -depth)
+            vehicle.on_road_time += dt
+
+        vehicle_noise_scale = (
+            noise_scale if vehicle.driver_noise_sigma is None
+            else vehicle.driver_noise_sigma * root_dt
+        )
+        if ou_noise:
+            stationary_std = (
+                p.sigma if vehicle.driver_noise_sigma is None else vehicle.driver_noise_sigma
+            )
+            noise = 0.0
+            if stationary_std > 0:
+                if noise_tree is not None and vehicle.noise_rng is None:
+                    vehicle.noise_rng = noise_tree.child_rng(0, "driver_noise", vehicle.id)
+                source = vehicle.noise_rng if noise_tree is not None else rng
+                z = source.normal()
+                vehicle.noise_state = (
+                    stationary_std * z if vehicle.noise_state is None
+                    else float(ou_exact_update(
+                        vehicle.noise_state, dt, 1.0 / p.ou_time_scale_s, stationary_std, z))
+                )
+                acceleration += vehicle.noise_state
+        else:
+            noise = (
+                vehicle_noise_scale * rng.normal()
+                if noise_scale > 0 or vehicle_noise_scale > 0 else 0.0
+            )
         new_v = max(0.0, vehicle.v + acceleration * dt + noise)
 
         leaders = lane_index.leaders(vehicle)
@@ -76,7 +128,8 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
             default=float("inf")
         )
 
-        if p.sigma > 0 and vehicle.target_lane is not None:
+        vehicle_sigma = p.sigma if vehicle.driver_noise_sigma is None else vehicle.driver_noise_sigma
+        if vehicle_sigma > 0 and vehicle.target_lane is not None:
             max_x = min(max_x, np.nextafter(highway.exit, -np.inf))
 
         new_x = max(vehicle.x, min(new_x, max_x))
@@ -88,7 +141,9 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
 
 def simulate(highway, traffic, duration=600.0,
              dt=0.1, seed=42, p=None, record_frames=True,
-             progress_callback=None, highway_rate=None, ramp_rate=None):
+             progress_callback=None, highway_rate=None, ramp_rate=None,
+             measurement_config=None, av_config=None,
+             phantom_config=None, incident_config=None, human_attrs=None):
     """highway_rate / ramp_rate: optional PiecewiseConstantRate (time-varying
     arrivals via thinning). If None, the constant rates in `traffic` are used."""
 
@@ -97,7 +152,15 @@ def simulate(highway, traffic, duration=600.0,
 
     if not np.isfinite(p.sigma) or p.sigma < 0:
         raise ValueError("sigma must be finite and nonnegative")
+    if p.noise_model not in ("white", "ou"):
+        raise ValueError("noise_model must be 'white' or 'ou'")
+    if not np.isfinite(p.ou_time_scale_s) or p.ou_time_scale_s <= 0:
+        raise ValueError("ou_time_scale_s must be finite and positive")
 
+    measurements = (
+        TrafficMeasurements(measurement_config, highway, duration)
+        if measurement_config is not None else None
+    )
     rng = np.random.default_rng(seed)
 
     # Generate arrivals
@@ -122,6 +185,30 @@ def simulate(highway, traffic, duration=600.0,
     vehicles = generate_vehicles(
         highway, traffic, highway_arrivals, ramp_arrivals, rng, p
     )
+    for attribute, value in (human_attrs or {}).items():
+        for vehicle in vehicles:
+            setattr(vehicle, attribute, value)
+    if av_config is not None:
+        assign_av_types(vehicles, av_config, seed)
+    show_vehicle_types = av_config is not None and av_config.share > 0
+    if phantom_config is not None:
+        assign_phantom_events(vehicles, phantom_config, seed)
+    incidents = []
+    if incident_config is not None:
+        validate_incidents(incident_config)
+        if incident_config.rate_per_hour > 0:
+            if not isinstance(seed, (int, np.integer)):
+                raise ValueError("incidents require an integer simulation seed")
+            incidents = sample_incidents(
+                SeedTree(int(seed)).rng(0, "levy_incident"), incident_config, highway, duration
+            )
+    pending_incidents = list(enumerate(incidents))
+    placed_incidents = {}
+    blockers = {}
+    noise_tree = (
+        SeedTree(int(seed))
+        if p.noise_model == "ou" and isinstance(seed, (int, np.integer)) else None
+    )
 
     # Initialize vehicle collections
     pending_vehicles = deque(vehicles)
@@ -135,6 +222,7 @@ def simulate(highway, traffic, duration=600.0,
 
     active_vehicles = []
     completed_vehicles = []
+    meter = {"last": -float("inf")}
 
     # Store statistics
     times = [0.0]
@@ -156,13 +244,44 @@ def simulate(highway, traffic, duration=600.0,
 
         next_t = min(step * dt, duration)
 
+        # Lane-blocking incidents: remove expired blockers, place due ones once free.
+        for index in [i for i, b in blockers.items() if incidents[i].end_s <= t]:
+            active_vehicles.remove(blockers.pop(index))
+        for index, incident in list(pending_incidents):
+            if incident.end_s <= t:
+                pending_incidents.remove((index, incident))
+            elif incident.start_s <= t:
+                blocker = make_blocker(incident, index)
+                if not any(
+                    occupies_lane(other, blocker.lane)
+                    and abs(other.x - blocker.x) < blocker.length
+                    for other in active_vehicles
+                ):
+                    active_vehicles.append(blocker)
+                    blockers[index] = blocker
+                    placed_incidents[index] = t
+                    pending_incidents.remove((index, incident))
+
         # Perform lane changes
         change_lanes(active_vehicles, highway, p, t)
 
         # Update positions and velocities
+        if measurements is not None:
+            previous_positions = [v.x for v in active_vehicles]
+            previous_speeds = [v.v for v in active_vehicles]
+            measurements.record_queue(
+                t, next_t, sum(len(queue) for queue in waiting_queues.values())
+            )
         step_speed_sum, step_vehicle_count = move_vehicles(
-            active_vehicles, next_t - t, highway, p, rng
+            active_vehicles, next_t - t, highway, p, rng, noise_tree
         )
+        if measurements is not None:
+            measurements.record_movement(
+                active_vehicles, previous_positions, t, next_t, highway.end
+            )
+            measurements.record_safety(
+                active_vehicles, previous_speeds, next_t - t
+            )
         step_duration = next_t - t
         speed_vehicle_seconds += step_speed_sum * step_duration
         observed_vehicle_seconds += step_vehicle_count * step_duration
@@ -184,12 +303,12 @@ def simulate(highway, traffic, duration=600.0,
 
         # Admit waiting vehicles
         admit_vehicles(
-            waiting_queues, active_vehicles, traffic
+            waiting_queues, active_vehicles, traffic, t, meter
         )
 
         # Record statistics
         times.append(t)
-        active_counts.append(len(active_vehicles))
+        active_counts.append(len(active_vehicles) - len(blockers))
         upstream_counts.append(sum(
             v.x < (highway.entrance if v.route == 'entering' else highway.start)
             for v in active_vehicles
@@ -211,17 +330,25 @@ def simulate(highway, traffic, duration=600.0,
                 )
                 for v in active_vehicles
             ]
+            if show_vehicle_types:
+                frame_vehicles = [
+                    (*frame, False, vehicle.vehicle_type)
+                    for frame, vehicle in zip(frame_vehicles, active_vehicles)
+                ]
             ramp_queue_x = highway.entrance
             for vehicle in waiting_queues[0]:
                 ramp_queue_x -= vehicle.length + vehicle.min_gap
-                frame_vehicles.append((
+                queued_frame = (
                     ramp_queue_x,
                     highway.ramp_lane_center(ramp_queue_x),
                     vehicle.route,
                     vehicle.length,
                     vehicle.width,
                     True
-                ))
+                )
+                if show_vehicle_types:
+                    queued_frame = (*queued_frame, vehicle.vehicle_type)
+                frame_vehicles.append(queued_frame)
             frames.append((
                 t,
                 frame_vehicles,
@@ -249,6 +376,18 @@ def simulate(highway, traffic, duration=600.0,
             if observed_vehicle_seconds
             else None
         ),
-        "frames": frames
+        "frames": frames,
+        "incidents": [
+            {"start_s": incident.start_s, "end_s": incident.end_s, "lane": incident.lane,
+             "x": incident.x, "placed_at_s": placed_incidents.get(index)}
+            for index, incident in enumerate(incidents)
+        ],
+        "measurements": (
+            measurements.results(
+                vehicles,
+                len(vehicles) - len(pending_vehicles)
+                - sum(len(queue) for queue in waiting_queues.values()),
+            ) if measurements is not None else None
+        )
     }
 

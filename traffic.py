@@ -2,6 +2,63 @@ from math import sqrt
 from models import DrivingParameters, Vehicle
 from lane_changing import occupies_lane
 from idm import desired_gap, idm_acceleration
+from config import SeedTree
+from levy import sample_phantom_events, validate_phantom
+
+
+def assign_av_types(vehicles, av, seed):
+    """Assign paired AV marks and AV headways without consuming the traffic RNG."""
+    import numpy as np
+
+    if not np.isfinite(av.share) or not 0 <= av.share <= 1:
+        raise ValueError("AV share must be finite and between 0 and 1")
+    values = (av.time_headway_s, av.headway_half_range_s, av.max_acceleration_mps2,
+              av.comfortable_deceleration_mps2, av.noise_sigma)
+    if not all(np.isfinite(value) for value in values):
+        raise ValueError("AV parameters must be finite")
+    if (av.headway_half_range_s < 0 or av.time_headway_s <= av.headway_half_range_s
+            or av.max_acceleration_mps2 <= 0 or av.comfortable_deceleration_mps2 <= 0
+            or av.noise_sigma < 0):
+        raise ValueError("invalid AV headway, acceleration, deceleration or noise")
+    if av.share == 0:
+        return
+    if not isinstance(seed, (int, np.integer)):
+        raise ValueError("AV scenarios require an integer simulation seed")
+    tree = SeedTree(int(seed))
+    type_rng = tree.rng(0, "vehicle_type")
+    headway_rng = tree.rng(0, "vehicle_attributes")
+    for vehicle in vehicles:
+        mark = type_rng.random()
+        headway = headway_rng.uniform(
+            av.time_headway_s - av.headway_half_range_s,
+            av.time_headway_s + av.headway_half_range_s,
+        )
+        if mark < av.share:
+            vehicle.vehicle_type = "av"
+            vehicle.time_headway = headway
+            vehicle.max_acceleration = av.max_acceleration_mps2
+            vehicle.comfortable_deceleration = av.comfortable_deceleration_mps2
+            vehicle.driver_noise_sigma = av.noise_sigma
+
+def assign_phantom_events(vehicles, phantom, seed):
+    """Give each AV a compound-Poisson phantom-braking schedule (on-road time).
+
+    Every vehicle consumes its own child stream keyed by its id, whether or not it
+    is an AV, so schedules stay paired across AV shares for identical arrivals.
+    """
+    import numpy as np
+
+    validate_phantom(phantom)
+    if phantom.rate_per_av_hour == 0:
+        return
+    if not isinstance(seed, (int, np.integer)):
+        raise ValueError("phantom braking requires an integer simulation seed")
+    tree = SeedTree(int(seed))
+    for vehicle in vehicles:
+        events = sample_phantom_events(tree.child_rng(0, "levy_phantom", vehicle.id), phantom)
+        if vehicle.vehicle_type == "av":
+            vehicle.phantom_events = events
+
 
 def generate_arrival_times(rate, duration, rng):
     arrivals = []
@@ -164,15 +221,21 @@ def insert_upstream(vehicle, active_vehicles, traffic):
     active_vehicles.append(vehicle)
 
 
-def admit_vehicles(waiting_queues, active_vehicles, traffic=None):
+def admit_vehicles(waiting_queues, active_vehicles, traffic=None, t=None, meter=None):
     if traffic is not None and traffic.physical_upstream_queue:
         for queue in waiting_queues.values():
             while queue:
                 insert_upstream(queue.popleft(), active_vehicles, traffic)
         return
 
-    for queue in waiting_queues.values():
+    metered = (
+        traffic is not None and traffic.ramp_meter_veh_per_h is not None
+        and t is not None and meter is not None
+    )
+    for lane, queue in waiting_queues.items():
         if not queue:
+            continue
+        if metered and lane == 0 and t - meter["last"] < 3600.0 / traffic.ramp_meter_veh_per_h:
             continue
 
         vehicle = queue[0]
@@ -182,6 +245,8 @@ def admit_vehicles(waiting_queues, active_vehicles, traffic=None):
         if entry_speed is not None:
             vehicle.v = entry_speed
             active_vehicles.append(queue.popleft())
+            if metered and lane == 0:
+                meter["last"] = t
 
 
 

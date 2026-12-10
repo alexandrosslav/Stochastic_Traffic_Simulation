@@ -34,7 +34,7 @@ def _run_replication(
     progress_queue=None,
     run_index=None
 ):
-    highway, traffic, driving, duration, dt, seed = task
+    highway, traffic, driving, duration, dt, seed, av_config = task
 
     if progress_queue is not None:
         def report_progress(completed_steps, total_steps):
@@ -52,7 +52,8 @@ def _run_replication(
         seed=seed,
         p=driving,
         record_frames=False,
-        progress_callback=report_progress
+        progress_callback=report_progress,
+        av_config=av_config,
     )
     vehicles = results["vehicles"]
     completed_vehicles = results["completed_vehicles"]
@@ -99,7 +100,8 @@ def run_replications(
     driving=None,
     max_workers=None,
     progress_callback: Callable[[int, int], None] | None = None,
-    run_progress_callback: Callable[[int, float, bool], None] | None = None
+    run_progress_callback: Callable[[int, float, bool], None] | None = None,
+    av_config=None,
 ):
     """Run independent simulations and return one compact summary per seed."""
     if n_runs < 1:
@@ -117,7 +119,7 @@ def run_replications(
         for child in np.random.SeedSequence(base_seed).spawn(n_runs)
     ]
     tasks = [
-        (highway, traffic, driving, duration, dt, seed)
+        (highway, traffic, driving, duration, dt, seed, av_config)
         for seed in seeds
     ]
 
