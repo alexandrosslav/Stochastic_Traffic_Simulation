@@ -11,6 +11,7 @@ from traffic import (
     process_departures
 )
 
+from demand import generate_arrival_times_nhpp
 from idm import find_leader, idm_acceleration
 
 from lane_changing import (
@@ -87,7 +88,9 @@ def move_vehicles(active_vehicles, dt, highway, p, rng=None):
 
 def simulate(highway, traffic, duration=600.0,
              dt=0.1, seed=42, p=None, record_frames=True,
-             progress_callback=None):
+             progress_callback=None, highway_rate=None, ramp_rate=None):
+    """highway_rate / ramp_rate: optional PiecewiseConstantRate (time-varying
+    arrivals via thinning). If None, the constant rates in `traffic` are used."""
 
     if p is None:
         p = DrivingParameters()
@@ -98,13 +101,23 @@ def simulate(highway, traffic, duration=600.0,
     rng = np.random.default_rng(seed)
 
     # Generate arrivals
-    highway_arrivals = generate_arrival_times(
-        traffic.highway_arrival_rate, duration, rng
-    )
+    if highway_rate is not None:
+        highway_arrivals = generate_arrival_times_nhpp(
+            highway_rate, highway_rate.max_rate, duration, rng
+        )
+    else:
+        highway_arrivals = generate_arrival_times(
+            traffic.highway_arrival_rate, duration, rng
+        )
 
-    ramp_arrivals = generate_arrival_times(
-        traffic.ramp_arrival_rate, duration, rng
-    )
+    if ramp_rate is not None:
+        ramp_arrivals = generate_arrival_times_nhpp(
+            ramp_rate, ramp_rate.max_rate, duration, rng
+        )
+    else:
+        ramp_arrivals = generate_arrival_times(
+            traffic.ramp_arrival_rate, duration, rng
+        )
 
     vehicles = generate_vehicles(
         highway, traffic, highway_arrivals, ramp_arrivals, rng, p

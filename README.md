@@ -18,7 +18,9 @@ Install the dependencies:
 
 `pip install -r requirements.txt`
 
-Open `experiment.ipynb` to configure and run the simulation.
+Run `python run_all.py` to inspect the workbook, run the current tests and run
+one 10-minute constant-demand baseline simulation. This is not yet the full
+calibrated pipeline; the workbook demand loader is still to be implemented.
 
 ## Monte Carlo replications
 
