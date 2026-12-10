@@ -11,6 +11,7 @@
 - `run_monte_carlo.py`: Command-line entry point for batch replications.
 - `visualization.py`: Traffic animations and rolling averages.
 - `experiment.ipynb`: Experiment configurations, simulation runs and animation.
+- `experiment_pipeline.ipynb`: Replication-level statistical analysis, scenario tests and Morris sensitivity screening.
 
 ## Setup
 
@@ -19,6 +20,8 @@ Install the dependencies:
 `pip install -r requirements.txt`
 
 Open `experiment.ipynb` to configure and run the simulation.
+
+After generating `monte_carlo_results.csv`, open `experiment_pipeline.ipynb` for hypothesis tests, result visualizations and an opt-in sensitivity experiment.
 
 ## Monte Carlo replications
 
