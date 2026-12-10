@@ -1,6 +1,7 @@
 import argparse
 from dataclasses import asdict
 import csv
+import math
 import os
 from pathlib import Path
 import sys
@@ -8,6 +9,7 @@ import time
 
 from models import DrivingParameters, Highway, TrafficParameters
 from monte_carlo import run_replications
+from config import AVConfig
 
 
 def main():
@@ -18,7 +20,11 @@ def main():
     parser.add_argument("--duration", type=float, default=3600.0)
     parser.add_argument("--dt", type=float, default=0.1)
     parser.add_argument("--output", type=Path, default=Path("monte_carlo_results.csv"))
+    parser.add_argument("--av-share", type=float, default=AVConfig().share,
+                        help="assumed fraction of autonomous vehicles (0 to 1)")
     args = parser.parse_args()
+    if not math.isfinite(args.av_share) or not 0 <= args.av_share <= 1:
+        parser.error("--av-share must be between 0 and 1")
 
     highway = Highway(
         weaving_length=900.0,
@@ -119,7 +125,8 @@ def main():
         driving=DrivingParameters(),
         max_workers=worker_count,
         progress_callback=show_progress,
-        run_progress_callback=show_run_progress
+        run_progress_callback=show_run_progress,
+        av_config=AVConfig(share=args.av_share),
     )
 
     with args.output.open("w", newline="", encoding="utf-8") as output_file:

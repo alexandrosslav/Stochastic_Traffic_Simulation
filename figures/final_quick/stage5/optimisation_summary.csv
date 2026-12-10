@@ -1,0 +1,2 @@
+lattice_points,baseline_cost,exhaustive_optimum,exhaustive_cost,sweep_optimum,sweep_cost,coarse_grid_optimum,coarse_grid_cost,coarse_grid_points,sa_best,sa_best_cost,sa_3d_success_rate,sa_1d_recovers_sweep_optimum_rate,sa_median_distinct_policies
+72,105.72321891191947,"share 0%, cap 130 km/h, meter 600",96.26942681481552,"share 40%, cap 130 km/h, meter off",99.89643999768512,"share 0%, cap 130 km/h, meter 600",96.26942681481552,24,"share 0%, cap 130 km/h, meter 600",96.26942681481552,0.5555555555555556,1.0,12.5

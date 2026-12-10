@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Literal
+
+VEHICLE_TYPES = ("human", "av")
 
 @dataclass
 class Highway:
@@ -86,6 +89,15 @@ class Vehicle:
     target_lane: int | None = None
     lane_change_start: float | None = None
     lane_change_duration: float | None = None
+    vehicle_type: Literal["human", "av"] = "human"
+    driver_noise_sigma: float | None = None
+
+    # Stage 3: coloured noise state, Levy phantom-braking schedule, lane blockers.
+    noise_state: float | None = None
+    noise_rng: object = field(default=None, repr=False, compare=False)
+    phantom_events: tuple = ()  # (start_s, end_s, depth_mps2) in on-road time
+    on_road_time: float = 0.0
+    blocker: bool = False
 
 
 @dataclass
@@ -107,6 +119,10 @@ class DrivingParameters:
     heterogeneous_drivers: bool = False
     stochastic_lane_changes: bool = False
     sigma: float = 0.0
+    # "white": dv = a dt + sigma dW (sigma in m/s^1.5). "ou": dv = (a + xi) dt with
+    # dxi = -xi/tau dt + sqrt(2/tau) sigma dW, so sigma is the stationary std of xi (m/s^2).
+    noise_model: str = "white"
+    ou_time_scale_s: float = 5.0  # ASSUMPTION: correlation time tau of coloured noise
 
     # Optional speed-motivated lane changes between continuing lanes.
     discretionary_lane_changes: bool = False
@@ -129,5 +145,7 @@ class TrafficParameters:
     fixed_highway_entry: bool = False
     highway_entry_min_gap: float = 30.0
     physical_upstream_queue: bool = False
+    # Control: ramp-metering release rate in veh/h; None keeps the original admission.
+    ramp_meter_veh_per_h: float | None = None
 
 

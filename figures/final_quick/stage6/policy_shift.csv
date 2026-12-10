@@ -1,0 +1,6 @@
+factor,level,value,sa_best_share,sa_best_meter,sa_best_cost,all_human_cost,exhaustive_best
+base,,,0.0,900.0,101.83913511933375,110.47045880378988,"share 0%, cap 130 km/h, meter 900"
+av_time_headway_s,low,0.6,1.0,off,77.36703229227834,110.47045880378988,"share 100%, cap 130 km/h, meter off"
+av_time_headway_s,high,1.2,0.0,900.0,101.83913511933375,110.47045880378988,"share 0%, cap 130 km/h, meter 900"
+phantom_rate,low,0.0,0.0,900.0,101.83913511933375,110.47045880378988,"share 0%, cap 130 km/h, meter 900"
+phantom_rate,high,40.0,0.0,900.0,101.83913511933375,110.47045880378988,"share 0%, cap 130 km/h, meter 900"
