@@ -71,7 +71,7 @@ class Vehicle:
     desired_speed: float = 100 / 3.6
     max_acceleration: float = 1.5
     comfortable_deceleration: float = 2.0
-    time_headway: float = 1.2
+    time_headway: float = 0.6
     reaction_time: float = 0.8
     min_gap: float = 2.0
 
