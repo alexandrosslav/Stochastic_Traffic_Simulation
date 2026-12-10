@@ -192,6 +192,10 @@ def desired_lane(vehicle, highway):
     if vehicle.missed_exit:
         return vehicle.lane
 
+    # No mandatory lane changes before the weaving section
+    if vehicle.x < highway.entrance:
+        return vehicle.lane
+
     if vehicle.route == "entering":
         if vehicle.lane == 0:
             return 1
