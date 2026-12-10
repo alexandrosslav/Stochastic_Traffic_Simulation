@@ -1,5 +1,5 @@
 from math import sqrt
-from models import Vehicle
+from models import DrivingParameters, Vehicle
 from lane_changing import occupies_lane
 from idm import desired_gap, idm_acceleration
 
@@ -18,6 +18,9 @@ def generate_arrival_times(rate, duration, rng):
     return arrivals
 
 def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=None):
+    if p is None:
+        p = DrivingParameters()
+
     vehicles = []
 
     for t in highway_arrivals:
@@ -33,7 +36,10 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=
             v=traffic.highway_entry_speed,
             lane=int(rng.integers(1, 4)),
             route=route,
-            arrival_time=t
+            arrival_time=t,
+            time_headway=p.time_headway,
+            max_acceleration=p.max_acceleration,
+            comfortable_deceleration=p.comfortable_deceleration,
         )
 
         vehicles.append(vehicle)
@@ -45,7 +51,10 @@ def generate_vehicles(highway, traffic, highway_arrivals, ramp_arrivals, rng, p=
             v=traffic.ramp_entry_speed,
             lane=0,
             route="entering",
-            arrival_time=t
+            arrival_time=t,
+            time_headway=p.time_headway,
+            max_acceleration=p.max_acceleration,
+            comfortable_deceleration=p.comfortable_deceleration,
         )
 
         vehicles.append(vehicle)

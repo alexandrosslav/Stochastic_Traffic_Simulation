@@ -112,6 +112,10 @@ class DrivingParameters:
     discretionary_lane_changes: bool = False
     lane_change_min_gain: float = 0.3  # m/s^2
 
+    time_headway: float = 1.2
+    max_acceleration: float = 1.5
+    comfortable_deceleration: float = 2.0
+
 
 @dataclass
 class TrafficParameters:
